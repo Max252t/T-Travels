@@ -1,0 +1,10 @@
+**
+!backend/
+!backend/go.mod
+!backend/go.sum
+!backend/api/
+!backend/api/**
+!backend/cmd/
+!backend/cmd/**
+!backend/internal/
+!backend/internal/**
