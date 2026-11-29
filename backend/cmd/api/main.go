@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -42,12 +43,12 @@ func run() error {
 	if err := pool.Ping(ctx); err != nil {
 		return errors.New("could not connect to PostgreSQL")
 	}
-	store, err := newReceiptStore()
+	store, closeStore, err := newReceiptStore(ctx)
 	if err != nil {
 		return err
 	}
-	if err := store.CheckBucket(ctx, os.Getenv("RECEIPTS_S3_CREATE_BUCKET") == "1"); err != nil {
-		return err
+	if closeStore != nil {
+		defer closeStore()
 	}
 	tripService := trips.NewService(pool, store)
 	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
@@ -77,7 +78,19 @@ func run() error {
 	return server.ListenAndServe()
 }
 
-func newReceiptStore() (*receipts.Store, error) {
+func newReceiptStore(ctx context.Context) (trips.ReceiptStore, func() error, error) {
+	endpoint := os.Getenv("RECEIPTS_S3_ENDPOINT")
+	directory := os.Getenv("RECEIPTS_LOCAL_DIR")
+	if directory == "" && endpoint == "" && os.Getenv("AMVERA") == "1" {
+		directory = "/data/receipts"
+	}
+	if directory != "" {
+		store, err := receipts.NewLocal(directory)
+		if err != nil {
+			return nil, nil, fmt.Errorf("could not initialize local receipt storage: %w", err)
+		}
+		return store, store.Close, nil
+	}
 	bucket := os.Getenv("RECEIPTS_S3_BUCKET")
 	if bucket == "" {
 		bucket = "t-travels-receipts"
@@ -86,7 +99,14 @@ func newReceiptStore() (*receipts.Store, error) {
 	if region == "" {
 		region = "us-east-1"
 	}
-	return receipts.New(os.Getenv("RECEIPTS_S3_ENDPOINT"), os.Getenv("RECEIPTS_S3_ACCESS_KEY"), os.Getenv("RECEIPTS_S3_SECRET_KEY"), bucket, region)
+	store, err := receipts.New(endpoint, os.Getenv("RECEIPTS_S3_ACCESS_KEY"), os.Getenv("RECEIPTS_S3_SECRET_KEY"), bucket, region)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := store.CheckBucket(ctx, os.Getenv("RECEIPTS_S3_CREATE_BUCKET") == "1"); err != nil {
+		return nil, nil, err
+	}
+	return store, nil, nil
 }
 
 func newRouter(authService *auth.Service, tripService *trips.Service) *gin.Engine {

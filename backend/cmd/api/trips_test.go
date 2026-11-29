@@ -72,21 +72,30 @@ func TestTripsPostgres(t *testing.T) {
 	owner, member, outsider := register("Организатор"), register("Участник"), register("Гость")
 	storageEndpoint := os.Getenv("TEST_RECEIPTS_ENDPOINT")
 	const receiptBucket = "t-travels-test-receipts"
-	var storage *receipts.Store
+	var storage trips.ReceiptStore
 	if storageEndpoint != "" {
-		storage, err = receipts.New(storageEndpoint, os.Getenv("RECEIPTS_S3_ACCESS_KEY"), os.Getenv("RECEIPTS_S3_SECRET_KEY"), receiptBucket, "us-east-1")
+		s3, err := receipts.New(storageEndpoint, os.Getenv("RECEIPTS_S3_ACCESS_KEY"), os.Getenv("RECEIPTS_S3_SECRET_KEY"), receiptBucket, "us-east-1")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := storage.CheckBucket(t.Context(), true); err != nil {
+		if err := s3.CheckBucket(t.Context(), true); err != nil {
 			t.Fatal(err)
 		}
+		storage = s3
+	} else {
+		t.Setenv("RECEIPTS_LOCAL_DIR", t.TempDir())
+		local, closeLocal, err := newReceiptStore(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := closeLocal(); err != nil {
+				t.Error(err)
+			}
+		})
+		storage = local
 	}
-	var receiptStore trips.ReceiptStore
-	if storage != nil {
-		receiptStore = storage
-	}
-	tripService := trips.NewService(pool, receiptStore)
+	tripService := trips.NewService(pool, storage)
 	api := newRouter(authService, tripService)
 	contract := loadContract(t, api)
 	type result struct {
@@ -546,11 +555,6 @@ func TestTripsPostgres(t *testing.T) {
 			t.Fatal("restarting on the new revision skipped an expense")
 		}
 	}
-	if storage == nil {
-		t.Log("receipt integration test skipped because TEST_RECEIPTS_ENDPOINT is unset")
-		verifyPagination()
-		return
-	}
 	check(call("POST", "/trips/join", member, 25, fmt.Sprintf(`{"code":%q}`, newInvite.Code)), 200)
 	afterJoin := snapshot(2)
 	if afterJoin.Revision <= before.Revision {
@@ -643,14 +647,16 @@ func TestTripsPostgres(t *testing.T) {
 		return key
 	}
 	firstKey := objectKey()
-	anonymous := http.Client{Timeout: 5 * time.Second}
-	anonymousResponse, err := anonymous.Get(storageEndpoint + "/" + receiptBucket + "/" + firstKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = anonymousResponse.Body.Close()
-	if anonymousResponse.StatusCode != http.StatusForbidden {
-		t.Fatalf("object is not private: %d", anonymousResponse.StatusCode)
+	if storageEndpoint != "" {
+		anonymous := http.Client{Timeout: 5 * time.Second}
+		anonymousResponse, err := anonymous.Get(storageEndpoint + "/" + receiptBucket + "/" + firstKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = anonymousResponse.Body.Close()
+		if anonymousResponse.StatusCode != http.StatusForbidden {
+			t.Fatalf("object is not private: %d", anonymousResponse.StatusCode)
+		}
 	}
 	afterUpload := snapshot(2)
 	if afterUpload.Revision <= afterJoin.Revision || afterUpload.Expenses[0].Receipt == nil || afterUpload.Expenses[0].Receipt.SizeBytes != int64(len(firstFile)) {

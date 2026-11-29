@@ -14,6 +14,5 @@ WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/api /app/api
 ENV HTTP_ADDR=0.0.0.0:8080 GIN_MODE=release
-USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/app/api"]

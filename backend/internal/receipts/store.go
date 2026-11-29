@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/url"
 
 	"github.com/minio/minio-go/v7"
@@ -64,6 +65,17 @@ func (s *Store) Get(ctx context.Context, key string, size int64) ([]byte, error)
 		return nil, err
 	}
 	defer object.Close()
+	return readReceiptObject(object, size)
+}
+
+func (s *Store) Delete(ctx context.Context, key string) error {
+	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+}
+
+func readReceiptObject(object io.Reader, size int64) ([]byte, error) {
+	if size <= 0 || size == math.MaxInt64 {
+		return nil, errors.New("unexpected receipt object size")
+	}
 	data, err := io.ReadAll(io.LimitReader(object, size+1))
 	if err != nil {
 		return nil, err
@@ -72,8 +84,4 @@ func (s *Store) Get(ctx context.Context, key string, size int64) ([]byte, error)
 		return nil, errors.New("unexpected receipt object size")
 	}
 	return data, nil
-}
-
-func (s *Store) Delete(ctx context.Context, key string) error {
-	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
 }
