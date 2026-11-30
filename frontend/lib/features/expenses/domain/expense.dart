@@ -21,10 +21,18 @@ class Expense {
   final List<ExpenseShare> shares;
 }
 
+enum ExpenseSplitType { equal, exact, percentage }
+
 class ExpenseInput {
-  ExpenseInput(this.details, Iterable<String> participantIds)
-    : participantIds = List.unmodifiable(participantIds.toList()..sort());
+  ExpenseInput(this.details, this.splitType, Map<String, int?> shares)
+    : shares = Map.unmodifiable({
+        for (final id in shares.keys.toList()..sort()) id: shares[id],
+      });
 
   final ExpenseDetails details;
-  final List<String> participantIds;
+  final ExpenseSplitType splitType;
+
+  /// Values are kopecks for exact, basis points for percentage,
+  /// and null for equal.
+  final Map<String, int?> shares;
 }
