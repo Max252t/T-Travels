@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show TlsException;
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
@@ -31,7 +32,13 @@ class AuthApi {
     }
 
     final request = http.MultipartRequest('POST', uri)
-      ..fields.addAll(fields)
+      // Filename-free UTF-8 parts omit the Content-Transfer-Encoding that
+      // MultipartRequest.fields adds for non-ASCII values.
+      ..files.addAll(
+        fields.entries.map(
+          (field) => http.MultipartFile.fromString(field.key, field.value),
+        ),
+      )
       ..files.add(
         http.MultipartFile.fromBytes(
           'avatar',
@@ -96,6 +103,8 @@ class AuthApi {
     } on TimeoutException {
       throw const AuthFailure('NETWORK');
     } on http.ClientException {
+      throw const AuthFailure('NETWORK');
+    } on TlsException {
       throw const AuthFailure('NETWORK');
     }
     if (response.statusCode == success) return response;

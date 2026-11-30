@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+import 'package:mime/mime.dart';
 import 'package:t_travels/features/auth/application/auth_session.dart';
 import 'package:t_travels/features/auth/data/secure_token_store.dart';
 import 'package:t_travels/features/auth/domain/auth_failure.dart';
@@ -13,9 +15,16 @@ import 'package:t_travels/features/auth/domain/auth_models.dart';
 import 'auth_test_support.dart';
 
 void main() {
+  const registrationPassword = 'пароль-123';
+  final png = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNg'
+    'AAAAAgABSK+kcQAAAABJRU5ErkJggg==',
+  );
   for (final withAvatar in [false, true]) {
     test(
-      'Registers with avatar=$withAvatar, then logs in and reads profile',
+      withAvatar
+          ? 'Registers with PNG and Cyrillic fields without transfer encoding'
+          : 'Registers with JSON, then logs in and reads profile',
       () async {
         final paths = <String>[];
         final store = MemoryTokenStore();
@@ -25,24 +34,43 @@ void main() {
           switch (path) {
             case '/api/v1/auth/register':
               if (withAvatar) {
-                expect(
-                  request.headers['content-type'],
-                  startsWith('multipart/form-data; boundary='),
+                final contentType = MediaType.parse(
+                  request.headers['content-type']!,
                 );
-                expect(
-                  request.body,
-                  contains('name="avatar"; filename="avatar.png"'),
-                );
-                expect(request.body, contains('content-type: image/png'));
-                expect(
-                  request.body,
-                  contains('name="email"\r\n\r\nRoma@example.com'),
-                );
-                expect(
-                  request.body,
-                  contains('name="password"\r\n\r\ntest-password'),
-                );
-                expect(request.body, contains('name="name"'));
+                expect(contentType.mimeType, 'multipart/form-data');
+                final parts = MimeMultipartTransformer(
+                  contentType.parameters['boundary']!,
+                ).bind(Stream.value(request.bodyBytes));
+                final fields = <String, String>{};
+                var avatars = 0;
+                await for (final part in parts) {
+                  final disposition = part.headers['content-disposition'];
+                  final bytes = await http.ByteStream(part).toBytes();
+                  expect(
+                    part.headers,
+                    isNot(contains('content-transfer-encoding')),
+                  );
+                  switch (disposition) {
+                    case 'form-data; name="avatar"; filename="avatar.png"':
+                      expect(part.headers['content-type'], 'image/png');
+                      expect(bytes, png);
+                      avatars++;
+                    case 'form-data; name="name"':
+                    case 'form-data; name="email"':
+                    case 'form-data; name="password"':
+                      final name = disposition!.split('"')[1];
+                      expect(fields, isNot(contains(name)));
+                      fields[name] = utf8.decode(bytes);
+                    default:
+                      fail('Unexpected Content-Disposition: $disposition');
+                  }
+                }
+                expect(avatars, 1);
+                expect(fields, {
+                  'name': 'Рома',
+                  'email': 'Roma@example.com',
+                  'password': registrationPassword,
+                });
               } else {
                 expect(
                   request.headers['content-type'],
@@ -51,7 +79,7 @@ void main() {
                 expect(jsonDecode(request.body), {
                   'email': 'Roma@example.com',
                   'name': 'Рома',
-                  'password': 'test-password',
+                  'password': registrationPassword,
                 });
               }
               return jsonResponse(201, {
@@ -61,7 +89,7 @@ void main() {
             case '/api/v1/auth/login':
               expect(jsonDecode(request.body), {
                 'email': 'roma@example.com',
-                'password': 'test-password',
+                'password': registrationPassword,
               });
               return tokenResponse(initialTokens);
             case '/api/v1/users/me':
@@ -76,10 +104,10 @@ void main() {
         await session.registerAndSignIn(
           name: ' Рома ',
           email: 'Roma@example.com',
-          password: 'test-password',
+          password: registrationPassword,
           avatar: withAvatar
               ? RegistrationAvatar(
-                  bytes: Uint8List.fromList([1, 2, 3]),
+                  bytes: png,
                   filename: 'avatar.png',
                   subtype: 'png',
                 )
@@ -322,6 +350,111 @@ void main() {
     expect(store.tokens!.toJson(), rotatedTokens.toJson());
   });
 
+  test('Retry saves the rotated pair and a new session restores it', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = SecureTokenStore();
+    await store.write(initialTokens);
+    final failingStore = _FailOnceTokenStore();
+    var refreshes = 0;
+    final session = testSession(store: failingStore, (request) async {
+      switch (request.url.path) {
+        case '/api/v1/users/me':
+          final authorization = request.headers['authorization'];
+          if (authorization == 'Bearer first-access') {
+            return errorResponse(401, 'INVALID_ACCESS_TOKEN');
+          }
+          expect(authorization, 'Bearer new-access');
+          return jsonResponse(200, testUser);
+        case '/api/v1/auth/refresh':
+          refreshes++;
+          expect(jsonDecode(request.body), {
+            'refresh_token': initialTokens.refreshToken,
+          });
+          return tokenResponse(rotatedTokens);
+        default:
+          throw StateError('Unexpected request ${request.url}');
+      }
+    });
+
+    await session.restore();
+    expect(session.phase, SessionPhase.unavailable);
+    expect(session.failure?.code, 'SESSION_STORAGE');
+    expect((await store.read())?.toJson(), initialTokens.toJson());
+
+    await session.retryProfile();
+    expect(session.phase, SessionPhase.signedIn);
+    session.dispose();
+
+    expect(refreshes, 1);
+    expect(failingStore.writeAttempts, [
+      rotatedTokens.toJson(),
+      rotatedTokens.toJson(),
+    ]);
+    final entries = await const FlutterSecureStorage().readAll();
+    expect(entries, hasLength(1));
+    expect(jsonDecode(entries.values.single), rotatedTokens.toJson());
+
+    final restarted = testSession(store: const SecureTokenStore(), (
+      request,
+    ) async {
+      expect(request.url.path, '/api/v1/users/me');
+      expect(request.headers['authorization'], 'Bearer new-access');
+      return jsonResponse(200, testUser);
+    });
+    addTearDown(restarted.dispose);
+    await restarted.restore();
+    expect(restarted.phase, SessionPhase.signedIn);
+    expect(restarted.user?.name, 'Рома');
+  });
+
+  test('Logout clears the rotated pair even during a retry write', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = SecureTokenStore();
+    await store.write(initialTokens);
+    final retryWriteStarted = Completer<void>();
+    final finishRetryWrite = Completer<void>();
+    final failingStore = _FailOnceTokenStore(
+      beforeRetry: () async {
+        retryWriteStarted.complete();
+        await finishRetryWrite.future;
+      },
+    );
+    var profileRequests = 0;
+    final session = testSession(store: failingStore, (request) async {
+      switch (request.url.path) {
+        case '/api/v1/users/me':
+          profileRequests++;
+          return errorResponse(401, 'INVALID_ACCESS_TOKEN');
+        case '/api/v1/auth/refresh':
+          return tokenResponse(rotatedTokens);
+        case '/api/v1/auth/logout':
+          expect(jsonDecode(request.body), {
+            'refresh_token': rotatedTokens.refreshToken,
+          });
+          return noContent();
+        default:
+          throw StateError('Unexpected request ${request.url}');
+      }
+    });
+    addTearDown(session.dispose);
+    await session.restore();
+    expect(session.phase, SessionPhase.unavailable);
+
+    final retry = session.retryProfile();
+    await Future.any([
+      retryWriteStarted.future,
+      retry.then((_) => fail('Retry completed without writing tokens')),
+    ]);
+    final logout = session.signOut();
+    finishRetryWrite.complete();
+    await Future.wait([retry, logout]);
+
+    expect(profileRequests, 1);
+    expect(session.phase, SessionPhase.signedOut);
+    expect(session.user, isNull);
+    expect(await store.read(), isNull);
+  });
+
   test('Rejected refresh clears the stored session', () async {
     final store = MemoryTokenStore(initialTokens);
     final session = testSession(store: store, (request) async {
@@ -421,6 +554,21 @@ void main() {
         expect(store.clears, 1);
       },
     );
+  }
+}
+
+class _FailOnceTokenStore extends SecureTokenStore {
+  _FailOnceTokenStore({this.beforeRetry});
+
+  final Future<void> Function()? beforeRetry;
+  final writeAttempts = <Map<String, String>>[];
+
+  @override
+  Future<void> write(AuthTokens tokens) async {
+    writeAttempts.add(tokens.toJson());
+    if (writeAttempts.length == 1) throw const AuthFailure('SESSION_STORAGE');
+    await beforeRetry?.call();
+    await super.write(tokens);
   }
 }
 

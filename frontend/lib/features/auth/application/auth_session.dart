@@ -48,6 +48,7 @@ class AuthSession extends ChangeNotifier {
   AuthFailure? get failure => _failure;
 
   AuthTokens? _tokens;
+  bool _tokensNeedWrite = false;
   int _generation = 0;
   bool _disposed = false;
   Future<void> _storageWork = Future<void>.value();
@@ -138,6 +139,7 @@ class AuthSession extends ChangeNotifier {
   Future<void> _clearLocalSession() async {
     final generation = ++_generation;
     _tokens = null;
+    _tokensNeedWrite = false;
     _user = null;
     final cleared = _queueStorage(_store.clear);
     _setPhase(SessionPhase.signingOut);
@@ -152,6 +154,8 @@ class AuthSession extends ChangeNotifier {
   Future<void> _loadProfile(int generation) async {
     _setPhase(SessionPhase.loadingProfile);
     try {
+      if (_tokensNeedWrite) await _retryTokenWrite(generation);
+      if (!_isCurrent(generation)) return;
       final user = await _api.currentUser(client);
       if (!_isCurrent(generation)) return;
       _user = user;
@@ -211,18 +215,32 @@ class AuthSession extends ChangeNotifier {
       await _persist(generation, tokens);
     } on AuthFailure {
       // The server has already invalidated the previous refresh token.
-      if (_isCurrent(generation)) _tokens = tokens;
+      if (_isCurrent(generation)) {
+        _tokens = tokens;
+        _tokensNeedWrite = true;
+      }
       rethrow;
     }
     return _isCurrent(generation) ? _snapshot() : null;
   }
 
   Future<void> _persist(int generation, AuthTokens tokens) =>
-      _queueStorage(() async {
-        if (!_isCurrent(generation)) return;
-        await _store.write(tokens);
-        if (_isCurrent(generation)) _tokens = tokens;
-      });
+      _queueStorage(() => _writeTokens(generation, tokens));
+
+  Future<void> _retryTokenWrite(int generation) => _queueStorage(() async {
+    final tokens = _tokens;
+    if (_tokensNeedWrite && tokens != null) {
+      await _writeTokens(generation, tokens);
+    }
+  });
+
+  Future<void> _writeTokens(int generation, AuthTokens tokens) async {
+    if (!_isCurrent(generation)) return;
+    await _store.write(tokens);
+    if (!_isCurrent(generation)) return;
+    _tokens = tokens;
+    _tokensNeedWrite = false;
+  }
 
   Future<void> _queueStorage(Future<void> Function() write) {
     final operation = _storageWork.then((_) => write());

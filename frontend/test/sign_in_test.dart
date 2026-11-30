@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:t_travels/app/travel_app.dart';
@@ -83,6 +85,34 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('TLS failure during restore offers retry and opens the profile', (
+    tester,
+  ) async {
+    final store = MemoryTokenStore(initialTokens);
+    var profileRequests = 0;
+    final session = testSession(store: store, (request) async {
+      expect(request.url.path, '/api/v1/users/me');
+      expect(request.headers['authorization'], 'Bearer first-access');
+      if (++profileRequests == 1) {
+        throw const HandshakeException('Temporary TLS failure');
+      }
+      return jsonResponse(200, testUser);
+    });
+    addTearDown(session.dispose);
+    await tester.pumpWidget(TravelApp(session: session));
+    await session.restore();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Не удалось подключиться'), findsOneWidget);
+    expect(store.tokens, initialTokens);
+    expect(store.clears, 0);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Повторить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Рома'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Выйти'), findsOneWidget);
+    expect(profileRequests, 2);
+  });
 
   testWidgets(
     'Failed automatic login returns to sign-in with email and no password',
