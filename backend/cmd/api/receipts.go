@@ -1,12 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"image"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -14,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Max252t/T-Travels/backend/internal/media"
 	"github.com/Max252t/T-Travels/backend/internal/trips"
 	"github.com/gin-gonic/gin"
 )
@@ -87,9 +84,9 @@ func (h tripRoutes) acquireReceiptSlot(c *gin.Context) bool {
 }
 
 func readReceipt(c *gin.Context) ([]byte, string, bool) {
-	media, params, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	mediaType, params, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	encodings := c.Request.Header.Values("Content-Encoding")
-	if err != nil || media != "multipart/form-data" || params["boundary"] == "" ||
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" ||
 		len(encodings) > 1 || (len(encodings) == 1 && !strings.EqualFold(encodings[0], "identity")) {
 		writeAPIError(c, http.StatusUnsupportedMediaType, "UNSUPPORTED_RECEIPT_MEDIA", "Отправьте один файл JPEG или PNG в multipart/form-data")
 		return nil, "", false
@@ -122,17 +119,16 @@ func readReceipt(c *gin.Context) ([]byte, string, bool) {
 		receiptReadError(c, err)
 		return nil, "", false
 	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || (format != "jpeg" && format != "png") || config.Width < 1 || config.Height < 1 ||
-		config.Width > 4096 || config.Height > 4096 || int64(config.Width)*int64(config.Height) > 12_000_000 {
+	contentType, err := media.ContentType(data, 12_000_000)
+	if errors.Is(err, media.ErrInvalidImage) {
 		writeAPIError(c, http.StatusUnsupportedMediaType, "UNSUPPORTED_RECEIPT_MEDIA", "Нужен JPEG или PNG до 4096 пикселей на сторону и 12 мегапикселей")
 		return nil, "", false
 	}
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+	if err != nil {
 		writeAPIError(c, http.StatusUnsupportedMediaType, "UNSUPPORTED_RECEIPT_MEDIA", "Файл изображения повреждён")
 		return nil, "", false
 	}
-	return data, "image/" + format, true
+	return data, contentType, true
 }
 
 func receiptReadError(c *gin.Context, err error) {

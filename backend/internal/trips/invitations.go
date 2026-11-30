@@ -46,6 +46,9 @@ func (s *Service) Join(ctx context.Context, userID, key, code string) (Trip, err
 	hash := sha256.Sum256([]byte(code))
 	return inTransaction(ctx, s.pool, func(tx pgx.Tx) (Trip, error) {
 		result, err := idempotency.Do(ctx, tx, userID, key, "join-trip", hash, func() (Trip, error) {
+			if err := lockJoiningProfile(ctx, tx, userID); err != nil {
+				return Trip{}, err
+			}
 			var tripID string
 			err := tx.QueryRow(ctx, `SELECT t.id::text FROM invitations i JOIN trips t ON t.id = i.trip_id
 				WHERE i.code_hash = $1 AND i.expires_at > now() FOR UPDATE OF t`, hash[:]).Scan(&tripID)
@@ -80,6 +83,11 @@ func (s *Service) Join(ctx context.Context, userID, key, code string) (Trip, err
 		}
 		return result, nil
 	})
+}
+
+func lockJoiningProfile(ctx context.Context, tx pgx.Tx, userID string) error {
+	var id string
+	return tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1::text::uuid FOR SHARE`, userID).Scan(&id)
 }
 
 func validCode(code string) bool {

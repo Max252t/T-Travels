@@ -600,6 +600,62 @@ func TestTripsPostgres(t *testing.T) {
 	}
 	firstFile := file(color.White)
 	secondFile := file(color.RGBA{R: 255, A: 255})
+	uploadImage := func(path, token string, key int, data []byte) result {
+		body, contentType := imageFormBody(t, "file", data, nil)
+		request := httptest.NewRequest(http.MethodPut, "/api/v1"+path, body)
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Idempotency-Key", fmt.Sprintf("%08x-0000-4000-8000-000000000001", key))
+		request.Header.Set("Content-Type", contentType)
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, request)
+		return result{request, response}
+	}
+	checkImage := func(result result, data []byte) {
+		t.Helper()
+		if result.response.Code != http.StatusOK || result.response.Header().Get("Content-Type") != "image/png" ||
+			result.response.Header().Get("Cache-Control") != "no-store" || !bytes.Equal(result.response.Body.Bytes(), data) {
+			t.Fatalf("invalid image response: %d", result.response.Code)
+		}
+	}
+	avatarPath := "/users/" + users[1] + "/avatar"
+	checkCode(uploadImage("/users/me/avatar", member, 60, []byte("invalid")), 415, "UNSUPPORTED_IMAGE_MEDIA")
+	check(uploadImage("/users/me/avatar", member, 60, firstFile), 204)
+	checkImage(call("GET", avatarPath, owner, 0, ""), firstFile)
+	checkCode(call("GET", avatarPath, outsider, 0, ""), 404, "AVATAR_NOT_FOUND")
+	var profile auth.User
+	decode(check(call("PATCH", "/users/me", member, 61, `{"name":"Новое имя"}`), 200), &profile)
+	if profile.Name != "Новое имя" || profile.AvatarURL != "/api/v1"+avatarPath {
+		t.Fatal("profile update did not preserve the avatar")
+	}
+	updatedProfile := snapshot(2)
+	if updatedProfile.Revision <= afterJoin.Revision || updatedProfile.Members[1].Name != profile.Name ||
+		updatedProfile.Members[1].AvatarURL != profile.AvatarURL {
+		t.Fatal("updated profile is missing from the new snapshot revision")
+	}
+	check(uploadImage("/users/me/avatar", member, 62, secondFile), 204)
+	check(uploadImage("/users/me/avatar", member, 60, firstFile), 204)
+	checkImage(call("GET", avatarPath, member, 0, ""), secondFile)
+	check(call("DELETE", "/users/me/avatar", member, 63, ""), 204)
+	checkCode(call("GET", avatarPath, member, 0, ""), 404, "AVATAR_NOT_FOUND")
+
+	imagePath := path + "/image"
+	checkCode(uploadImage(imagePath, member, 64, firstFile), 403, "OWNER_REQUIRED")
+	check(uploadImage(imagePath, owner, 64, firstFile), 204)
+	withTripImage := snapshot(2)
+	if withTripImage.Revision <= updatedProfile.Revision || withTripImage.Trip.ImageURL != "/api/v1"+imagePath {
+		t.Fatal("trip image is missing from the new snapshot revision")
+	}
+	checkImage(call("GET", imagePath, member, 0, ""), firstFile)
+	checkCode(call("GET", imagePath, outsider, 0, ""), 404, "TRIP_IMAGE_NOT_FOUND")
+	checkCode(uploadImage(imagePath, owner, 64, secondFile), 409, "IDEMPOTENCY_KEY_REUSED")
+	check(uploadImage(imagePath, owner, 65, secondFile), 204)
+	checkImage(call("GET", imagePath, member, 0, ""), secondFile)
+	check(call("DELETE", imagePath, owner, 66, ""), 204)
+	checkCode(call("GET", imagePath, member, 0, ""), 404, "TRIP_IMAGE_NOT_FOUND")
+	if snapshot(2).Trip.ImageURL != "" {
+		t.Fatal("deleted image is still present in the trip")
+	}
+
 	checkCode(upload(owner, 26, []byte("not an image")), 415, "UNSUPPORTED_RECEIPT_MEDIA")
 	checkCode(upload(owner, 26, make([]byte, trips.MaxReceiptSize+1)), 413, "RECEIPT_TOO_LARGE")
 	check(upload(outsider, 26, firstFile), 404)

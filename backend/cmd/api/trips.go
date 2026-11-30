@@ -20,15 +20,19 @@ import (
 type tripRoutes struct {
 	service      *trips.Service
 	receiptSlots chan struct{}
+	imageSlots   imageSlots
 }
 
-func registerTripRoutes(api *gin.RouterGroup, service *trips.Service) {
-	h := tripRoutes{service: service, receiptSlots: make(chan struct{}, 4)}
+func registerTripRoutes(api *gin.RouterGroup, service *trips.Service, slots imageSlots) {
+	h := tripRoutes{service: service, receiptSlots: make(chan struct{}, 4), imageSlots: slots}
 	api.GET("/trips", h.list)
 	api.POST("/trips", h.create)
 	api.POST("/trips/join", h.join)
 	api.GET("/trips/:tripId", h.get)
 	api.PATCH("/trips/:tripId", h.update)
+	api.GET("/trips/:tripId/image", h.getImage)
+	api.PUT("/trips/:tripId/image", h.putImage)
+	api.DELETE("/trips/:tripId/image", h.deleteImage)
 	api.GET("/trips/:tripId/members", h.members)
 	api.DELETE("/trips/:tripId/members/:userId", h.removeMember)
 	api.POST("/trips/:tripId/leave", h.leaveTrip)
@@ -319,6 +323,8 @@ func writeTripResult(c *gin.Context, status int, result any, err error) {
 		writeAPIError(c, http.StatusConflict, "INACTIVE_MEMBER_BALANCE", "Изменение затронет баланс бывшего участника")
 	case errors.Is(err, trips.ErrReceiptNotFound):
 		writeAPIError(c, http.StatusNotFound, "RECEIPT_NOT_FOUND", "Чек не найден")
+	case errors.Is(err, trips.ErrImageNotFound):
+		writeAPIError(c, http.StatusNotFound, "TRIP_IMAGE_NOT_FOUND", "Фото поездки не найдено")
 	case errors.Is(err, trips.ErrReceiptStorage):
 		writeAPIError(c, http.StatusServiceUnavailable, "RECEIPT_STORAGE_UNAVAILABLE", "Хранилище чеков временно недоступно")
 	case errors.Is(err, trips.ErrSnapshotLimit):

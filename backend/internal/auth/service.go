@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Max252t/T-Travels/backend/internal/media"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
@@ -39,9 +40,10 @@ func (e *ValidationError) Error() string {
 }
 
 type User struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	Name  string `json:"name"`
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 type Service struct {
@@ -57,15 +59,19 @@ func NewService(pool *pgxpool.Pool, jwtKey []byte) *Service {
 }
 
 func (s *Service) Register(ctx context.Context, email, password, name string) (User, error) {
+	return s.RegisterWithAvatar(ctx, email, password, name, nil)
+}
+
+func (s *Service) RegisterWithAvatar(ctx context.Context, email, password, name string, avatar *media.Image) (User, error) {
 	if !validEmail(email) {
 		return User{}, &ValidationError{Message: "Укажите корректный email"}
 	}
-	trimmedName := strings.TrimSpace(name)
-	if trimmedName == "" || utf8.RuneCountInString(name) > 100 || strings.ContainsRune(name, 0) {
-		return User{}, &ValidationError{Message: "Имя должно содержать от 1 до 100 символов"}
+	trimmedName, err := normalizeName(name)
+	if err != nil {
+		return User{}, err
 	}
 	if !validPassword(password) {
-		return User{}, &ValidationError{Message: "Пароль должен содержать от 15 до 128 символов"}
+		return User{}, &ValidationError{Message: "Пароль должен содержать от 8 до 128 символов"}
 	}
 
 	if err := s.acquireHashSlot(ctx); err != nil {
@@ -73,17 +79,37 @@ func (s *Service) Register(ctx context.Context, email, password, name string) (U
 	}
 	defer func() { <-s.hashSlots }()
 	hash := hashPassword(password)
-	var user User
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO users (email, password_hash, name)
-		VALUES (lower($1), $2, $3)
-		ON CONFLICT (lower(email)) DO NOTHING
-		RETURNING id::text, email, name
-	`, email, hash, trimmedName).Scan(&user.ID, &user.Email, &user.Name)
+	var contentType *string
+	var data []byte
+	if avatar != nil {
+		contentType, data = &avatar.ContentType, avatar.Data
+	}
+	user, err := scanUser(s.pool.QueryRow(ctx, `
+		WITH registered AS (
+			INSERT INTO users (email, password_hash, name)
+			VALUES (lower($1), $2, $3)
+			ON CONFLICT (lower(email)) DO NOTHING
+			RETURNING id, email, name
+		), avatar AS (
+			INSERT INTO user_avatars (user_id, content_type, data)
+			SELECT id, $4::text, $5::bytea FROM registered WHERE $4 IS NOT NULL
+			RETURNING user_id
+		)
+		SELECT r.id::text, r.email, r.name, a.user_id IS NOT NULL
+		FROM registered r LEFT JOIN avatar a ON a.user_id = r.id
+	`, email, hash, trimmedName, contentType, data))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrEmailTaken
 	}
 	return user, err
+}
+
+func normalizeName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || utf8.RuneCountInString(name) > 100 || strings.ContainsRune(name, 0) {
+		return "", &ValidationError{Message: "Имя должно содержать от 1 до 100 символов"}
+	}
+	return trimmed, nil
 }
 
 func validEmail(email string) bool {
@@ -93,7 +119,7 @@ func validEmail(email string) bool {
 
 func validPassword(password string) bool {
 	length := utf8.RuneCountInString(password)
-	return length >= 15 && length <= 128
+	return length >= 8 && length <= 128
 }
 
 func (s *Service) acquireHashSlot(ctx context.Context) error {
