@@ -82,10 +82,11 @@ func (s *Service) UpdateProfile(ctx context.Context, userID, key, operation stri
 				}
 				if _, err := tx.Exec(ctx, `WITH member_trips AS (
 					SELECT t.id FROM trips t JOIN trip_members m ON m.trip_id = t.id
-					WHERE m.user_id = $1::text::uuid AND m.left_at IS NULL ORDER BY t.id FOR UPDATE OF t
+					WHERE m.user_id = $1::text::uuid AND ($2::boolean OR m.left_at IS NULL)
+					ORDER BY t.id FOR UPDATE OF t
 				)
 				UPDATE trips SET snapshot_revision = snapshot_revision + 1
-				FROM member_trips WHERE trips.id = member_trips.id`, userID); err != nil {
+				FROM member_trips WHERE trips.id = member_trips.id`, userID, nameChanged); err != nil {
 					return User{}, err
 				}
 			}

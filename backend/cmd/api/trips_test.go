@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +97,7 @@ func TestTripsPostgres(t *testing.T) {
 		storage = local
 	}
 	tripService := trips.NewService(pool, storage)
-	api := newRouter(authService, tripService)
+	api := withAPICORS(newRouter(authService, tripService), map[string]struct{}{flutterDevOrigin: {}})
 	contract := loadContract(t, api)
 	type result struct {
 		request  *http.Request
@@ -104,6 +105,7 @@ func TestTripsPostgres(t *testing.T) {
 	}
 	call := func(method, path, token string, key int, body string) result {
 		request := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+		request.Header.Set("Origin", flutterDevOrigin)
 		if token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -473,7 +475,8 @@ func TestTripsPostgres(t *testing.T) {
 	checkCode(call("PATCH", percentagePath, owner, 22, `{"version":3,"amount":16}`), 409, "INACTIVE_MEMBER_BALANCE")
 	checkCode(call("DELETE", percentagePath+"?version=3", owner, 22, ""), 409, "INACTIVE_MEMBER_BALANCE")
 	var historical []trips.Balance
-	decode(check(call("GET", balancesPath, owner, 0, ""), 200), &historical)
+	historicalResponse := call("GET", balancesPath, owner, 0, "")
+	decode(check(historicalResponse, 200), &historical)
 	if len(historical) != 2 {
 		t.Fatal("former member missing from ledger")
 	}
@@ -481,6 +484,33 @@ func TestTripsPostgres(t *testing.T) {
 		if balance.Balance != 0 || balance.Active != (balance.UserID == users[0]) {
 			t.Fatal("former member ledger changed")
 		}
+	}
+	historicalRevision := historicalResponse.response.Header().Get(snapshotRevisionHeader)
+	if historicalRevision == "" {
+		t.Fatal("missing historical balance revision")
+	}
+	check(call("PATCH", "/users/me", member, 67, `{"name":"Бывший участник"}`), 200)
+	staleBalances := call("GET", balancesPath+"?revision="+historicalRevision, owner, 0, "")
+	checkCode(staleBalances, 409, "SNAPSHOT_REVISION_CONFLICT")
+	updatedRevision := staleBalances.response.Header().Get(snapshotRevisionHeader)
+	if updatedRevision == "" || updatedRevision == historicalRevision ||
+		historicalResponse.response.Header().Get("Access-Control-Expose-Headers") != snapshotRevisionHeader ||
+		staleBalances.response.Header().Get("Access-Control-Allow-Origin") != flutterDevOrigin ||
+		staleBalances.response.Header().Get("Access-Control-Expose-Headers") != snapshotRevisionHeader {
+		t.Fatal("former member rename did not advance the snapshot revision")
+	}
+	var renamedBalances []trips.Balance
+	decode(check(call("GET", balancesPath+"?revision="+updatedRevision, owner, 0, ""), 200), &renamedBalances)
+	for i := range historical {
+		if historical[i].UserID == users[1] {
+			if historical[i].Name == "Бывший участник" {
+				t.Fatal("test must change the former member name")
+			}
+			historical[i].Name = "Бывший участник"
+		}
+	}
+	if !slices.Equal(historical, renamedBalances) {
+		t.Fatal("rename altered the ledger beyond the former member name")
 	}
 	var newInvite trips.Invitation
 	decode(check(call("POST", path+"/invitations", owner, 23, ""), 201), &newInvite)
@@ -774,6 +804,13 @@ func TestTripsPostgres(t *testing.T) {
 	<-revokedDone
 	check(removal, 204)
 	check(result{revokedRequest, revokedResponse}, 404)
+	removedMemberRevision := call("GET", balancesPath, owner, 0, "").response.Header().Get(snapshotRevisionHeader)
+	check(uploadImage("/users/me/avatar", member, 68, firstFile), 204)
+	afterAvatarChange := call("GET", balancesPath+"?revision="+removedMemberRevision, owner, 0, "")
+	check(afterAvatarChange, 200)
+	if removedMemberRevision == "" || afterAvatarChange.response.Header().Get(snapshotRevisionHeader) != removedMemberRevision {
+		t.Fatal("former member avatar changed the trip snapshot revision")
+	}
 	check(call("GET", receiptPath, owner, 0, ""), 404)
 	if _, err := pool.Exec(t.Context(), `UPDATE receipt_cleanup SET delete_after = clock_timestamp() WHERE object_key = $1`, stagedKey); err != nil {
 		t.Fatal(err)
