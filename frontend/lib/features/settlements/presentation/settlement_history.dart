@@ -5,8 +5,37 @@ import '../../../core/ruble_amount.dart';
 import '../../trips/presentation/trip_widgets.dart';
 import '../domain/settlement_payment.dart';
 import '../domain/settlements_repository.dart';
+import '../domain/trip_settlements.dart';
 
-const settlementHistoryPageSize = 20;
+const _pageSize = 20;
+
+typedef SettlementSnapshot = ({
+  TripSettlements overview,
+  SettlementHistoryPage? history,
+});
+
+Future<SettlementSnapshot> loadSettlementSnapshot(
+  SettlementsRepository repository, {
+  bool includeHistory = true,
+}) async {
+  Future<SettlementSnapshot> read() async {
+    final overview = await repository.load();
+    final history = includeHistory
+        ? await repository.listHistory(
+            limit: _pageSize,
+            offset: 0,
+            snapshotRevision: overview.snapshotRevision,
+          )
+        : null;
+    return (overview: overview, history: history);
+  }
+
+  try {
+    return await read();
+  } on SettlementHistorySnapshotChanged {
+    return read();
+  }
+}
 
 class SettlementHistory extends StatefulWidget {
   const SettlementHistory({
@@ -16,12 +45,14 @@ class SettlementHistory extends StatefulWidget {
     required this.names,
     required this.enabled,
     required this.onSnapshotChanged,
+    this.showTitle = true,
   });
 
   final SettlementsRepository repository;
   final SettlementHistoryPage firstPage;
   final Map<String, String> names;
   final bool enabled;
+  final bool showTitle;
   final Future<void> Function() onSnapshotChanged;
 
   @override
@@ -30,7 +61,7 @@ class SettlementHistory extends StatefulWidget {
 
 class _SettlementHistoryState extends State<SettlementHistory> {
   late List<SettlementHistoryEntry> _entries = widget.firstPage.entries;
-  late bool _hasMore = _entries.length == settlementHistoryPageSize;
+  late bool _hasMore = _entries.length == _pageSize;
   bool _loadingMore = false;
   bool _failed = false;
 
@@ -42,14 +73,14 @@ class _SettlementHistoryState extends State<SettlementHistory> {
     });
     try {
       final page = await widget.repository.listHistory(
-        limit: settlementHistoryPageSize,
+        limit: _pageSize,
         offset: _entries.length,
         snapshotRevision: widget.firstPage.snapshotRevision,
       );
       if (!mounted) return;
       setState(() {
         _entries = [..._entries, ...page.entries];
-        _hasMore = page.entries.length == settlementHistoryPageSize;
+        _hasMore = page.entries.length == _pageSize;
         _loadingMore = false;
       });
     } on SettlementHistorySnapshotChanged {
@@ -71,7 +102,8 @@ class _SettlementHistoryState extends State<SettlementHistory> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        Text('История погашений', style: text.titleMedium),
+        if (widget.showTitle)
+          Text('История погашений', style: text.titleMedium),
         if (_entries.isEmpty) Text('Погашений пока нет', style: text.bodySmall),
         for (final entry in _entries)
           TripSurface(

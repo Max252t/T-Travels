@@ -16,10 +16,12 @@ class ExpensesScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.tripName,
+    this.appBar,
   });
 
   final ExpensesRepository repository;
   final String tripName;
+  final PreferredSizeWidget? appBar;
 
   @override
   State<ExpensesScreen> createState() => _ExpensesScreenState();
@@ -160,7 +162,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   Widget build(BuildContext context) {
     final resume = _draft.lastInput != null;
     return Scaffold(
-      appBar: TripAppBar('Расходы', subtitle: widget.tripName),
+      appBar: widget.appBar ?? TripAppBar('Расходы', subtitle: widget.tripName),
       body: SafeArea(
         top: false,
         bottom: false,

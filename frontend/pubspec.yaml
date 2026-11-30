@@ -29,6 +29,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/trips/
+    - assets/main_navigation/
   fonts:
     - family: Inter
       fonts:
