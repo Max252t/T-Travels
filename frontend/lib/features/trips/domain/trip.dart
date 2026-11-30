@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../core/ruble_amount.dart';
+
 typedef TripDetails = ({
   String name,
   String destination,
@@ -36,18 +38,7 @@ class TripCover {
   final String contentType;
 }
 
-const maxTripBudgetKopecks = 1000000000000;
+const maxTripBudgetKopecks = maxRubleAmountKopecks;
 const maxTripCoverBytes = 2 * 1024 * 1024;
 
-int? parseTripBudget(String input) {
-  final amount = input.trim().replaceAll(RegExp('[ \\u00a0\\u202f]'), '');
-  final match = RegExp(r'^(\d+)(?:[,.](\d{1,2}))?$').firstMatch(amount);
-  if (match == null) return null;
-
-  final rubles = int.tryParse(match[1]!);
-  if (rubles == null || rubles > maxTripBudgetKopecks ~/ 100) return null;
-
-  final kopecks = int.parse((match[2] ?? '').padRight(2, '0'));
-  final total = rubles * 100 + kopecks;
-  return total <= maxTripBudgetKopecks ? total : null;
-}
+int? parseTripBudget(String input) => parseRubleAmount(input);

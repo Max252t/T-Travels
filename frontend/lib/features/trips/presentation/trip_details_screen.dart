@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/api_scope.dart';
+import '../../expenses/data/http_expenses_repository.dart';
+import '../../expenses/presentation/expenses_screen.dart';
 import '../../../app/app_theme.dart';
 import '../domain/trip.dart';
 import '../domain/trips_repository.dart';
@@ -128,6 +131,26 @@ class _TripDetails extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        FilledButton.tonalIcon(
+          style: secondaryButtonStyle,
+          onPressed: () {
+            final api = ApiScope.of(context);
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => ExpensesScreen(
+                  repository: HttpExpensesRepository(
+                    api.client,
+                    api.baseUri,
+                    trip.id,
+                  ),
+                  tripName: details.name,
+                ),
+              ),
+            );
+          },
+          icon: const Icon(Icons.receipt_long_outlined),
+          label: const Text('Расходы'),
         ),
         DecoratedBox(
           decoration: const BoxDecoration(
