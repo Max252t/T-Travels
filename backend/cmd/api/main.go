@@ -25,6 +25,10 @@ func main() {
 }
 
 func run() error {
+	origins, err := parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	if err != nil {
+		return err
+	}
 	jwtKey := []byte(os.Getenv("JWT_SECRET"))
 	if len(jwtKey) < 32 {
 		return errors.New("JWT_SECRET must be at least 32 bytes")
@@ -69,7 +73,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(auth.NewService(pool, jwtKey), tripService),
+		Handler:           withAPICORS(newRouter(auth.NewService(pool, jwtKey), tripService), origins),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      35 * time.Second,

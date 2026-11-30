@@ -15,7 +15,7 @@ const profilePath = "/api/v1/users/me"
 
 func TestProfileRejectsInvalidAccessTokens(t *testing.T) {
 	key := []byte(rand.Text() + rand.Text())
-	api := newRouter(auth.NewService(nil, key), nil)
+	api := withAPICORS(newRouter(auth.NewService(nil, key), nil), map[string]struct{}{flutterDevOrigin: {}})
 	contract := loadContract(t, api)
 	now := time.Now()
 	validClaims := jwt.RegisteredClaims{
@@ -57,12 +57,14 @@ func TestProfileRejectsInvalidAccessTokens(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, profilePath, nil)
+			request.Header.Set("Origin", flutterDevOrigin)
 			if test.header != "" {
 				request.Header.Set("Authorization", test.header)
 			}
 			response := httptest.NewRecorder()
 			api.ServeHTTP(response, request)
-			if response.Code != http.StatusUnauthorized || response.Header().Get("WWW-Authenticate") != "Bearer" {
+			if response.Code != http.StatusUnauthorized || response.Header().Get("WWW-Authenticate") != "Bearer" ||
+				response.Header().Get("Access-Control-Allow-Origin") != flutterDevOrigin {
 				t.Fatalf("expected a Bearer challenge, got status %d", response.Code)
 			}
 			validateResponse(t, contract, request, response)

@@ -29,7 +29,7 @@ func TestAuthSessionsPostgres(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	key := []byte(rand.Text() + rand.Text())
-	api := newRouter(auth.NewService(pool, key), nil)
+	api := withAPICORS(newRouter(auth.NewService(pool, key), nil), map[string]struct{}{flutterDevOrigin: {}})
 	contract := loadContract(t, api)
 	post := func(path string, value any) (*http.Request, *httptest.ResponseRecorder) {
 		body, err := json.Marshal(value)
@@ -38,6 +38,7 @@ func TestAuthSessionsPostgres(t *testing.T) {
 		}
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/"+path, strings.NewReader(string(body)))
 		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Origin", flutterDevOrigin)
 		response := httptest.NewRecorder()
 		api.ServeHTTP(response, request)
 		return request, response
@@ -73,6 +74,9 @@ func TestAuthSessionsPostgres(t *testing.T) {
 	check("login", loginRequest{Email: "missing-" + email, Password: password}, http.StatusUnauthorized)
 	check("login", loginRequest{Email: email}, http.StatusBadRequest)
 	login := check("login", loginRequest{Email: email, Password: password}, http.StatusOK)
+	if login.Header().Get("Access-Control-Allow-Origin") != flutterDevOrigin {
+		t.Fatal("browser cannot read the JSON login response")
+	}
 	readTokens := func(response *httptest.ResponseRecorder) auth.Tokens {
 		t.Helper()
 		var tokens auth.Tokens
@@ -93,9 +97,11 @@ func TestAuthSessionsPostgres(t *testing.T) {
 	tokens := readTokens(login)
 	profileRequest := httptest.NewRequest(http.MethodGet, profilePath+"?user_id=dfd03c83-8a17-4b1f-ad37-608a0ac25f4d", nil)
 	profileRequest.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	profileRequest.Header.Set("Origin", flutterDevOrigin)
 	profileResponse := httptest.NewRecorder()
 	api.ServeHTTP(profileResponse, profileRequest)
-	if profileResponse.Code != http.StatusOK || profileResponse.Header().Get("Cache-Control") != "no-store" {
+	if profileResponse.Code != http.StatusOK || profileResponse.Header().Get("Cache-Control") != "no-store" ||
+		profileResponse.Header().Get("Access-Control-Allow-Origin") != flutterDevOrigin {
 		t.Fatalf("unexpected profile response status %d", profileResponse.Code)
 	}
 	validateResponse(t, contract, profileRequest, profileResponse)

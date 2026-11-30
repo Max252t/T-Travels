@@ -9,10 +9,28 @@ $env:RECEIPTS_S3_ENDPOINT = 'http://127.0.0.1:9000'
 $env:RECEIPTS_S3_ACCESS_KEY = 't_travels_local'
 $env:RECEIPTS_S3_SECRET_KEY = 't_travels_local_storage_password'
 $env:RECEIPTS_S3_CREATE_BUCKET = '1'
+$env:CORS_ALLOWED_ORIGINS = 'http://localhost:5173'
 go run ./cmd/api
 ```
 
 `GET http://127.0.0.1:8080/healthz` возвращает `200 OK` и `{"status":"ok"}`. Адрес сервера задаётся переменной окружения `HTTP_ADDR`.
+
+## Flutter Web и CORS
+
+`CORS_ALLOWED_ORIGINS` задаёт список разрешённых origin для `/api/v1` через запятую. Укажите схему, домен и порт, если он нестандартный. Для локального Flutter Web используйте `http://localhost:5173`. Если список пуст, доступ из браузера с другого origin отключён.
+
+Во вкладке «Переменные» проекта бэкенда в Amvera добавьте обычную переменную `CORS_ALLOWED_ORIGINS`, подставив публичный HTTPS-адрес Flutter-приложения. Чтобы обращаться к этому же API с локального Flutter Web, добавьте оба origin, например `http://localhost:5173,https://flutter.example.com`. Указывайте адреса без завершающего слеша. После сохранения переменной перезапустите приложение.
+
+Проверка preflight для локального Flutter Web против API на Amvera:
+
+```powershell
+curl.exe -i -X OPTIONS 'https://t-travels-relopb.msk1.amvera.tech/api/v1/auth/login' `
+  -H 'Origin: http://localhost:5173' `
+  -H 'Access-Control-Request-Method: POST' `
+  -H 'Access-Control-Request-Headers: content-type'
+```
+
+Ожидается `204 No Content` и `Access-Control-Allow-Origin: http://localhost:5173`. На обычных ответах API, включая ошибки, браузер может читать `X-Snapshot-Revision`, когда этот заголовок присутствует. Для защищённых запросов Flutter передаёт `Authorization: Bearer <access_token>`.
 
 ## OpenAPI
 
