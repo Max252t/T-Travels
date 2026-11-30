@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/api_scope.dart';
+import '../../../app/app_theme.dart';
 import '../../expenses/data/http_expenses_repository.dart';
 import '../../expenses/presentation/expenses_screen.dart';
-import '../../../app/app_theme.dart';
+import '../../settlements/data/http_settlements_repository.dart';
+import '../../settlements/presentation/settlements_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trips_repository.dart';
 import 'trip_widgets.dart';
@@ -151,6 +153,26 @@ class _TripDetails extends StatelessWidget {
           },
           icon: const Icon(Icons.receipt_long_outlined),
           label: const Text('Расходы'),
+        ),
+        FilledButton.tonalIcon(
+          style: secondaryButtonStyle,
+          onPressed: () {
+            final api = ApiScope.of(context);
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => SettlementsScreen(
+                  repository: HttpSettlementsRepository(
+                    api.client,
+                    api.baseUri,
+                    trip.id,
+                  ),
+                  tripName: details.name,
+                ),
+              ),
+            );
+          },
+          icon: const Icon(Icons.swap_horiz),
+          label: const Text('Взаиморасчёты'),
         ),
         DecoratedBox(
           decoration: const BoxDecoration(
