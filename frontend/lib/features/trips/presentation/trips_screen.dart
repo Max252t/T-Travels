@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../app/app_theme.dart';
+import '../../invitations/data/invitations_repository.dart';
+import '../../invitations/presentation/join_by_code_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trip_creation_draft.dart';
 import '../domain/trips_repository.dart';
@@ -13,11 +15,13 @@ class TripsScreen extends StatefulWidget {
   const TripsScreen({
     super.key,
     required this.repository,
+    this.invitations,
     this.onSignOut,
     this.imagePicker,
   });
 
   final TripsRepository repository;
+  final InvitationsRepository? invitations;
   final VoidCallback? onSignOut;
   final ImagePicker? imagePicker;
 
@@ -131,10 +135,26 @@ class _TripsScreenState extends State<TripsScreen> {
     await _loadFirstPage();
   }
 
+  Future<void> _openJoin(InvitationsRepository repository) async {
+    final trip = await Navigator.of(context).push<Trip>(
+      MaterialPageRoute(
+        builder: (_) => JoinByCodeScreen(repository: repository),
+      ),
+    );
+    if (!mounted || trip == null) return;
+    setState(() {
+      _trips = [trip, ..._trips.where((existing) => existing.id != trip.id)];
+    });
+    await _loadFirstPage();
+  }
+
   void _openTrip(Trip trip) => Navigator.of(context).push<void>(
     MaterialPageRoute(
-      builder: (_) =>
-          TripDetailsScreen(repository: widget.repository, tripId: trip.id),
+      builder: (_) => TripDetailsScreen(
+        repository: widget.repository,
+        tripId: trip.id,
+        invitations: widget.invitations,
+      ),
     ),
   );
 
@@ -259,6 +279,12 @@ class _TripsScreenState extends State<TripsScreen> {
             style: secondaryButtonStyle,
             onPressed: () => _openCreate(startOver: true),
             child: const Text('Начать заново'),
+          ),
+        if (widget.invitations case final repository?)
+          FilledButton(
+            style: secondaryButtonStyle,
+            onPressed: () => _openJoin(repository),
+            child: const Text('Вступить по коду'),
           ),
       ],
     );

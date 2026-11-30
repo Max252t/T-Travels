@@ -17,6 +17,23 @@ class Trip {
     required this.hasCover,
   });
 
+  factory Trip.fromJson(Object? value) {
+    final json = value as Map<String, dynamic>;
+    return Trip(
+      id: json['id'] as String,
+      details: (
+        name: json['name'] as String,
+        destination: json['destination'] as String,
+        startDate: DateTime.parse(json['start_date'] as String),
+        endDate: DateTime.parse(json['end_date'] as String),
+        budgetKopecks: json['budget'] as int,
+      ),
+      currency: json['currency'] as String,
+      role: json['role'] as String,
+      hasCover: (json['image_url'] as String?)?.isNotEmpty ?? false,
+    );
+  }
+
   final String id;
   final TripDetails details;
   final String currency;

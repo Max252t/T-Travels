@@ -6,6 +6,7 @@ import '../features/auth/presentation/auth_error_message.dart';
 import '../features/auth/presentation/auth_form_widgets.dart';
 import '../features/auth/presentation/registration_screen.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
+import '../features/invitations/data/invitations_repository.dart';
 import '../features/trips/data/http_trips_repository.dart';
 import '../features/trips/presentation/trips_screen.dart';
 import 'api_scope.dart';
@@ -45,6 +46,7 @@ class _SessionGateState extends State<_SessionGate> {
   String _email = '';
   String? _notice;
   late SessionPhase _phase;
+  InvitationsRepository? _invitations;
 
   AuthSession get _session => widget.session;
 
@@ -64,6 +66,7 @@ class _SessionGateState extends State<_SessionGate> {
   void _sessionChanged() {
     final phase = _session.phase;
     if (_phase == SessionPhase.signedIn && phase != SessionPhase.signedIn) {
+      _invitations = null;
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
     setState(() {
@@ -98,6 +101,10 @@ class _SessionGateState extends State<_SessionGate> {
     return TripsScreen(
       key: ValueKey(_session.user!.id),
       repository: HttpTripsRepository(api.client, api.baseUri),
+      invitations: _invitations ??= InvitationsRepository(
+        api.client,
+        api.baseUri,
+      ),
       onSignOut: _session.signOut,
     );
   }

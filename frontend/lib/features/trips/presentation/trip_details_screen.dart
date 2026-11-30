@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/app_theme.dart';
+import '../../invitations/data/invitations_repository.dart';
+import '../../invitations/presentation/invite_by_code_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trips_repository.dart';
 import 'trip_widgets.dart';
@@ -10,10 +12,12 @@ class TripDetailsScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.tripId,
+    this.invitations,
   });
 
   final TripsRepository repository;
   final String tripId;
+  final InvitationsRepository? invitations;
 
   @override
   State<TripDetailsScreen> createState() => _TripDetailsScreenState();
@@ -40,6 +44,7 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
                 _TripDetails(
                   trip: snapshot.requireData,
                   repository: widget.repository,
+                  invitations: widget.invitations,
                 )
               else
                 TripLoadError(
@@ -57,10 +62,15 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
 }
 
 class _TripDetails extends StatelessWidget {
-  const _TripDetails({required this.trip, required this.repository});
+  const _TripDetails({
+    required this.trip,
+    required this.repository,
+    required this.invitations,
+  });
 
   final Trip trip;
   final TripsRepository repository;
+  final InvitationsRepository? invitations;
 
   @override
   Widget build(BuildContext context) {
@@ -149,6 +159,18 @@ class _TripDetails extends StatelessWidget {
             ),
           ),
         ),
+        if (trip.role == 'owner' && invitations != null)
+          FilledButton(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => InviteByCodeScreen(
+                  repository: invitations!,
+                  tripId: trip.id,
+                ),
+              ),
+            ),
+            child: const Text('Пригласить по коду'),
+          ),
       ],
     );
   }
