@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Max252t/T-Travels/backend/internal/idempotency"
+	"github.com/Max252t/T-Travels/backend/internal/media"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
@@ -47,12 +48,14 @@ type Trip struct {
 	Currency string `json:"currency"`
 	Version  int64  `json:"version"`
 	Role     string `json:"role"`
+	ImageURL string `json:"image_url,omitempty"`
 }
 
 type Member struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-	Role   string `json:"role"`
+	UserID    string `json:"user_id"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 type Service struct {
@@ -66,7 +69,7 @@ func NewService(pool *pgxpool.Pool, receiptStore ReceiptStore) *Service {
 }
 
 const tripFields = `t.id::text, t.name, t.destination, t.start_date, t.end_date,
-	t.budget, t.currency, t.version, m.role`
+	t.budget, t.currency, t.version, m.role, EXISTS (SELECT 1 FROM trip_images WHERE trip_id = t.id)`
 
 func (s *Service) List(ctx context.Context, userID string, limit, offset int32) ([]Trip, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+tripFields+`
@@ -93,6 +96,9 @@ func (s *Service) Create(ctx context.Context, userID, key string, input Input) (
 	}
 	return inTransaction(ctx, s.pool, func(tx pgx.Tx) (Trip, error) {
 		return idempotency.Do(ctx, tx, userID, key, "create-trip", input, func() (Trip, error) {
+			if err := lockJoiningProfile(ctx, tx, userID); err != nil {
+				return Trip{}, err
+			}
 			var tripID string
 			err := tx.QueryRow(ctx, `INSERT INTO trips (name, destination, start_date, end_date, budget)
 				VALUES ($1, $2, $3::text::date, $4::text::date, $5) RETURNING id::text`,
@@ -160,8 +166,9 @@ func (s *Service) Members(ctx context.Context, userID, tripID string, limit, off
 }
 
 func readMembers(ctx context.Context, tx pgx.Tx, tripID string, limit, offset int32) ([]Member, error) {
-	rows, err := tx.Query(ctx, `SELECT m.user_id::text, u.name, m.role
+	rows, err := tx.Query(ctx, `SELECT m.user_id::text, u.name, m.role, a.user_id IS NOT NULL
 		FROM trip_members m JOIN users u ON u.id = m.user_id
+		LEFT JOIN user_avatars a ON a.user_id = m.user_id
 		WHERE m.trip_id = $1::text::uuid AND m.left_at IS NULL
 		ORDER BY m.role DESC, m.joined_at, m.user_id LIMIT $2 OFFSET $3`, tripID, limit, offset)
 	if err != nil {
@@ -169,7 +176,11 @@ func readMembers(ctx context.Context, tx pgx.Tx, tripID string, limit, offset in
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
 		var member Member
-		err := row.Scan(&member.UserID, &member.Name, &member.Role)
+		var hasAvatar bool
+		err := row.Scan(&member.UserID, &member.Name, &member.Role, &hasAvatar)
+		if hasAvatar {
+			member.AvatarURL = media.AvatarURL(member.UserID)
+		}
 		return member, err
 	})
 }
@@ -205,9 +216,13 @@ func lockTrip(ctx context.Context, db queryRower, tripID string) error {
 func scanTrip(row pgx.Row) (Trip, error) {
 	var trip Trip
 	var start, end time.Time
-	err := row.Scan(&trip.ID, &trip.Name, &trip.Destination, &start, &end, &trip.Budget, &trip.Currency, &trip.Version, &trip.Role)
+	var hasImage bool
+	err := row.Scan(&trip.ID, &trip.Name, &trip.Destination, &start, &end, &trip.Budget, &trip.Currency, &trip.Version, &trip.Role, &hasImage)
 	if err == nil {
 		trip.StartDate, trip.EndDate = start.Format(time.DateOnly), end.Format(time.DateOnly)
+		if hasImage {
+			trip.ImageURL = "/api/v1/trips/" + trip.ID + "/image"
+		}
 	}
 	return trip, err
 }

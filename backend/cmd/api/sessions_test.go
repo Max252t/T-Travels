@@ -52,7 +52,7 @@ func TestAuthSessionsPostgres(t *testing.T) {
 		return response
 	}
 	email := rand.Text() + "@example.test"
-	password := "correct horse battery staple"
+	password := "браслет1"
 	registered := check("register", registrationRequest{Email: email, Password: password, Name: "Анна"}, http.StatusCreated)
 	var user auth.User
 	if err := json.Unmarshal(registered.Body.Bytes(), &user); err != nil {

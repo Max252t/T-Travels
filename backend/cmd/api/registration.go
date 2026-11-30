@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Max252t/T-Travels/backend/internal/auth"
+	"github.com/Max252t/T-Travels/backend/internal/media"
 	"github.com/gin-gonic/gin"
 )
 
@@ -22,16 +23,33 @@ type registrationRequest struct {
 	Name     string `json:"name"`
 }
 
-func registerUser(service *auth.Service) gin.HandlerFunc {
+func registerUser(service *auth.Service, slots imageSlots) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		request := decodeJSONRequest[registrationRequest](c)
-		if request == nil {
-			return
+		var request registrationRequest
+		var avatar *media.Image
+		mediaType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
+		if mediaType == "multipart/form-data" {
+			if !slots.acquire(c) {
+				return
+			}
+			defer func() { <-slots }()
+			photo, fields, ok := readImageForm(c, "avatar", "email", "password", "name")
+			if !ok {
+				return
+			}
+			avatar = photo
+			request = registrationRequest{Email: fields["email"], Password: fields["password"], Name: fields["name"]}
+		} else {
+			jsonRequest := decodeJSONRequest[registrationRequest](c)
+			if jsonRequest == nil {
+				return
+			}
+			request = *jsonRequest
 		}
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		user, err := service.Register(ctx, request.Email, request.Password, request.Name)
+		user, err := service.RegisterWithAvatar(ctx, request.Email, request.Password, request.Name, avatar)
 		var validation *auth.ValidationError
 		switch {
 		case err == nil:

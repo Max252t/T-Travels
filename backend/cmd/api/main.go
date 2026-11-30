@@ -119,12 +119,13 @@ func newRouter(authService *auth.Service, tripService *trips.Service) *gin.Engin
 		c.Data(http.StatusOK, "application/yaml", []byte(api.Swagger))
 	})
 	authRoutes := router.Group("/api/v1/auth")
-	authRoutes.POST("/register", registerUser(authService))
+	authRoutes.POST("/register", registerUser(authService, make(imageSlots, 2)))
 	authRoutes.POST("/login", loginUser(authService))
 	authRoutes.POST("/refresh", refreshSession(authService))
 	authRoutes.POST("/logout", logoutSession(authService))
 	users := router.Group("/api/v1/users", requireAccessToken(authService))
-	users.GET("/me", getCurrentUser(authService))
-	registerTripRoutes(router.Group("/api/v1", requireAccessToken(authService)), tripService)
+	slots := make(imageSlots, 4)
+	registerProfileRoutes(users, authService, slots)
+	registerTripRoutes(router.Group("/api/v1", requireAccessToken(authService)), tripService, slots)
 	return router
 }

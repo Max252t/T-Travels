@@ -18,13 +18,36 @@ paths:
     post:
       operationId: registerUser
       summary: Зарегистрировать пользователя
-      description: Размер тела запроса ограничен 4 КиБ. При регистрации email приводится к нижнему регистру.
+      description: JSON без аватара ограничен 4 КиБ. Для загрузки аватара используется multipart/form-data. При регистрации email приводится к нижнему регистру.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/RegistrationRequest'
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, name]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                password:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+                  maxLength: 128
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                avatar:
+                  type: string
+                  format: binary
+                  description: Необязательный JPEG или PNG до 2 МиБ, 4096 пикселей на сторону и 4 мегапикселей.
       responses:
         '201':
           description: Пользователь зарегистрирован
@@ -51,13 +74,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '415':
-          description: Неподдерживаемый тип или кодировка тела (`UNSUPPORTED_MEDIA_TYPE`)
+          description: Неподдерживаемый тип или кодировка тела (`UNSUPPORTED_MEDIA_TYPE`) либо некорректное изображение (`UNSUPPORTED_IMAGE_MEDIA`)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '429':
-          description: Сервер занят обработкой регистраций (`REGISTRATION_BUSY`)
+          description: Сервер занят обработкой регистраций (`REGISTRATION_BUSY`) или изображений (`IMAGE_BUSY`)
           headers:
             Retry-After:
               schema:
@@ -186,6 +209,111 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+    patch:
+      operationId: updateCurrentUser
+      summary: Изменить отображаемое имя текущего пользователя
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        '200':
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisteredUser'
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '409':
+          $ref: '#/components/responses/TripConflict'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/AuthUnsupportedMedia'
+        '500':
+          $ref: '#/components/responses/AuthInternalError'
+  /api/v1/users/me/avatar:
+    put:
+      operationId: putCurrentUserAvatar
+      summary: Загрузить или заменить свой аватар
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/ImageUpload'
+      responses:
+        '204':
+          description: Аватар сохранён
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '409':
+          $ref: '#/components/responses/TripConflict'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/ImageUnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/ImageBusy'
+        '500':
+          $ref: '#/components/responses/AuthInternalError'
+    delete:
+      operationId: deleteCurrentUserAvatar
+      summary: Удалить свой аватар
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Аватар отсутствует
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '409':
+          $ref: '#/components/responses/TripConflict'
+        '500':
+          $ref: '#/components/responses/AuthInternalError'
+  /api/v1/users/{userId}/avatar:
+    parameters:
+      - $ref: '#/components/parameters/TripMemberUserId'
+    get:
+      operationId: getUserAvatar
+      summary: Скачать свой аватар или аватар участника общей активной поездки
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ImageFile'
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '404':
+          $ref: '#/components/responses/ImageNotFound'
+        '429':
+          $ref: '#/components/responses/ImageBusy'
+        '500':
+          $ref: '#/components/responses/AuthInternalError'
   /api/v1/trips:
     get:
       operationId: listTrips
@@ -307,6 +435,82 @@ paths:
           $ref: '#/components/responses/AuthTooLarge'
         '415':
           $ref: '#/components/responses/AuthUnsupportedMedia'
+        '500':
+          $ref: '#/components/responses/TripInternalError'
+  /api/v1/trips/{tripId}/image:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: getTripImage
+      summary: Скачать фото поездки
+      description: Доступно активным участникам поездки.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ImageFile'
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '404':
+          $ref: '#/components/responses/ImageNotFound'
+        '429':
+          $ref: '#/components/responses/ImageBusy'
+        '500':
+          $ref: '#/components/responses/TripInternalError'
+    put:
+      operationId: putTripImage
+      summary: Загрузить или заменить фото поездки
+      description: Доступно организатору поездки.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/ImageUpload'
+      responses:
+        '204':
+          description: Фото сохранено
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '403':
+          $ref: '#/components/responses/TripForbidden'
+        '404':
+          $ref: '#/components/responses/TripNotFound'
+        '409':
+          $ref: '#/components/responses/TripConflict'
+        '413':
+          $ref: '#/components/responses/AuthTooLarge'
+        '415':
+          $ref: '#/components/responses/ImageUnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/ImageBusy'
+        '500':
+          $ref: '#/components/responses/TripInternalError'
+    delete:
+      operationId: deleteTripImage
+      summary: Удалить фото поездки
+      description: Доступно организатору поездки.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Фото отсутствует
+        '400':
+          $ref: '#/components/responses/TripBadRequest'
+        '401':
+          $ref: '#/components/responses/TripUnauthorized'
+        '403':
+          $ref: '#/components/responses/TripForbidden'
+        '404':
+          $ref: '#/components/responses/TripNotFound'
+        '409':
+          $ref: '#/components/responses/TripConflict'
         '500':
           $ref: '#/components/responses/TripInternalError'
   /api/v1/trips/{tripId}/members:
@@ -1132,6 +1336,19 @@ components:
       scheme: bearer
       bearerFormat: JWT
   requestBodies:
+    ImageUpload:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [file]
+            properties:
+              file:
+                type: string
+                format: binary
+                description: JPEG или PNG до 2 МиБ, 4096 пикселей на сторону и 4 мегапикселей.
     RefreshToken:
       required: true
       content:
@@ -1146,6 +1363,49 @@ components:
                 minLength: 43
                 maxLength: 43
   responses:
+    ImageFile:
+      description: Изображение
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            enum: [no-store]
+        X-Content-Type-Options:
+          schema:
+            type: string
+            enum: [nosniff]
+      content:
+        image/jpeg:
+          schema:
+            type: string
+            format: binary
+        image/png:
+          schema:
+            type: string
+            format: binary
+    ImageBusy:
+      description: Сервер занят обработкой изображений (`IMAGE_BUSY`)
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ImageNotFound:
+      description: Изображение отсутствует или недоступно (`AVATAR_NOT_FOUND`, `TRIP_IMAGE_NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ImageUnsupportedMedia:
+      description: Неподдерживаемый тип тела (`UNSUPPORTED_MEDIA_TYPE`) или некорректное изображение (`UNSUPPORTED_IMAGE_MEDIA`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     AuthTokens:
       description: Токены сессии
       headers:
@@ -1838,6 +2098,9 @@ components:
         role:
           type: string
           enum: [owner, member]
+        image_url:
+          type: string
+          description: Относительный путь для скачивания фото с access-токеном.
     TripMember:
       type: object
       additionalProperties: false
@@ -1851,6 +2114,9 @@ components:
         role:
           type: string
           enum: [owner, member]
+        avatar_url:
+          type: string
+          description: Относительный путь для скачивания аватара с access-токеном.
     TripInvitation:
       type: object
       additionalProperties: false
@@ -1927,7 +2193,7 @@ components:
         password:
           type: string
           writeOnly: true
-          minLength: 15
+          minLength: 8
           maxLength: 128
         name:
           type: string
@@ -1947,6 +2213,9 @@ components:
           format: email
         name:
           type: string
+        avatar_url:
+          type: string
+          description: Относительный путь для скачивания аватара с access-токеном.
     LoginRequest:
       type: object
       additionalProperties: false
@@ -1959,7 +2228,7 @@ components:
         password:
           type: string
           writeOnly: true
-          minLength: 15
+          minLength: 8
           maxLength: 128
     AuthTokens:
       type: object

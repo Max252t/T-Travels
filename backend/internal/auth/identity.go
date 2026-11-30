@@ -32,9 +32,14 @@ func (s *Service) AccessSubject(raw string) (string, error) {
 }
 
 func (s *Service) UserByID(ctx context.Context, userID string) (User, error) {
-	var user User
-	err := s.pool.QueryRow(ctx, `SELECT id::text, email, name FROM users WHERE id = $1::text::uuid`, userID).
-		Scan(&user.ID, &user.Email, &user.Name)
+	return readUser(ctx, s.pool, userID)
+}
+
+func readUser(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID string) (User, error) {
+	user, err := scanUser(db.QueryRow(ctx, `SELECT u.id::text, u.email, u.name, a.user_id IS NOT NULL
+		FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id WHERE u.id = $1::text::uuid`, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrAccessToken
 	}

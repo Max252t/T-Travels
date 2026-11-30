@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,7 +35,7 @@ func TestRegistrationRejectsInvalidBodies(t *testing.T) {
 		{"duplicate", "application/json", `{"email":"first@example.test","email":"second@example.test","name":"Анна","password":"correct horse battery staple"}`, 400},
 		{"unknown", "application/json", `{"email":"first@example.test","name":"Анна","password":"correct horse battery staple","role":"owner"}`, 400},
 		{"trailing", "application/json", `{"email":"first@example.test","name":"Анна","password":"correct horse battery staple"} {}`, 400},
-		{"weak password", "application/json", `{"email":"first@example.test","name":"Анна","password":"short"}`, 400},
+		{"short password", "application/json", `{"email":"first@example.test","name":"Анна","password":"1234567"}`, 400},
 		{"unsupported media", "text/plain", `{}`, 415},
 		{"too large", "application/json", strings.Repeat(" ", 4097), 413},
 	} {
@@ -70,7 +74,11 @@ func TestRegisterPostgres(t *testing.T) {
 
 	router := newRouter(auth.NewService(pool, nil), nil)
 	contract := loadContract(t, router)
-	const password = "correct horse battery staple"
+	const password = "браслет1"
+	var avatar bytes.Buffer
+	if err := png.Encode(&avatar, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
 	for _, attempt := range []struct {
 		email  string
 		status int
@@ -78,12 +86,11 @@ func TestRegisterPostgres(t *testing.T) {
 		{email, http.StatusCreated},
 		{normalizedEmail, http.StatusConflict},
 	} {
-		body, err := json.Marshal(registrationRequest{Email: attempt.email, Password: password, Name: "  Анна  "})
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := httptest.NewRequest(http.MethodPost, registerPath, strings.NewReader(string(body)))
-		request.Header.Set("Content-Type", "application/json; charset=utf-8")
+		body, contentType := imageFormBody(t, "avatar", avatar.Bytes(), map[string]string{
+			"email": attempt.email, "password": password, "name": "  Анна  ",
+		})
+		request := httptest.NewRequest(http.MethodPost, registerPath, body)
+		request.Header.Set("Content-Type", contentType)
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		if response.Code != attempt.status {
@@ -95,8 +102,13 @@ func TestRegisterPostgres(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &user); err != nil {
 				t.Fatal(err)
 			}
-			if user.ID == "" || user.Email != normalizedEmail || user.Name != "Анна" {
+			if user.ID == "" || user.Email != normalizedEmail || user.Name != "Анна" || user.AvatarURL != "/api/v1/users/"+user.ID+"/avatar" {
 				t.Fatal("unexpected registered user")
+			}
+			var data []byte
+			err := pool.QueryRow(t.Context(), `SELECT data FROM user_avatars WHERE user_id = $1::text::uuid`, user.ID).Scan(&data)
+			if err != nil || !bytes.Equal(data, avatar.Bytes()) {
+				t.Fatal("registration did not persist the avatar", err)
 			}
 		}
 	}
@@ -118,4 +130,26 @@ func TestRegisterPostgres(t *testing.T) {
 	if base64.RawStdEncoding.EncodeToString(key) != fields[5] {
 		t.Fatal("stored password hash does not match the submitted password")
 	}
+}
+
+func imageFormBody(t *testing.T, fileField string, data []byte, fields map[string]string) (*bytes.Buffer, string) {
+	t.Helper()
+	body := new(bytes.Buffer)
+	form := multipart.NewWriter(body)
+	for name, value := range fields {
+		if err := form.WriteField(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part, err := form.CreateFormFile(fileField, "photo.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return body, form.FormDataContentType()
 }
