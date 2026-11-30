@@ -25,7 +25,9 @@ class _SettlementsScreenState extends State<SettlementsScreen> {
 
   Future<void> _reload() async {
     final load = widget.repository.load();
-    setState(() => _settlements = load);
+    setState(() {
+      _settlements = load;
+    });
     try {
       await load;
     } catch (_) {

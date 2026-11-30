@@ -74,7 +74,14 @@ void main() {
     expect(find.text('Расходы'), findsOneWidget);
     await tester.tap(find.text('Взаиморасчёты'));
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      find.descendant(
+        of: find.byType(SettlementsScreen),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Все рассчитались'), findsNothing);
     suggestions.complete(
       _suggestions(
