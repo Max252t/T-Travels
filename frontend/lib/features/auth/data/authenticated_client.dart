@@ -1,5 +1,6 @@
 import 'package:http/http.dart' as http;
 
+import '../../../core/idempotent_request.dart';
 import '../domain/auth_models.dart';
 
 typedef SessionSnapshot = ({int generation, AuthTokens tokens});
@@ -88,6 +89,7 @@ class AuthenticatedClient extends http.BaseClient {
     final method = request.method.toUpperCase();
     const readMethods = {'GET', 'HEAD', 'OPTIONS'};
     if (!readMethods.contains(method) &&
+        request is! IdempotentRequest &&
         (request.headers['idempotency-key']?.trim().isEmpty ?? true)) {
       return null;
     }

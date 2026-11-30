@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/idempotent_request.dart';
 import '../domain/notifications_repository.dart';
 import '../domain/trip_notification.dart';
 
@@ -39,18 +40,14 @@ class HttpNotificationsRepository implements NotificationsRepository {
           actorId: item['actor_id'] as String,
           eventType: item['event_type'] as String,
           createdAt: DateTime.parse(item['created_at'] as String),
-          readAt: switch (item['read_at']) {
-            final String date => DateTime.parse(date),
-            null => null,
-            _ => throw const FormatException('Invalid read_at'),
-          },
+          isRead: item['read_at'] != null,
         ),
     ];
   }
 
   @override
   Future<void> markRead(String id) async {
-    await _send(http.Request('PATCH', _uri([id, 'read'])), 204);
+    await _send(IdempotentRequest('PATCH', _uri([id, 'read'])), 204);
   }
 
   @override

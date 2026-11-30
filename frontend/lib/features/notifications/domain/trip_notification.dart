@@ -5,7 +5,7 @@ class TripNotification {
     required this.actorId,
     required this.eventType,
     required this.createdAt,
-    required this.readAt,
+    required this.isRead,
   });
 
   final String id;
@@ -13,7 +13,14 @@ class TripNotification {
   final String actorId;
   final String eventType;
   final DateTime createdAt;
-  final DateTime? readAt;
+  final bool isRead;
 
-  bool get isRead => readAt != null;
+  TripNotification asRead() => TripNotification(
+    id: id,
+    tripId: tripId,
+    actorId: actorId,
+    eventType: eventType,
+    createdAt: createdAt,
+    isRead: true,
+  );
 }

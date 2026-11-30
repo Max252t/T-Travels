@@ -5,7 +5,7 @@ import '../../trips/presentation/trip_widgets.dart';
 import '../domain/notifications_repository.dart';
 import '../domain/trip_notification.dart';
 
-enum _Page { first, next }
+enum _Page { first, next, loaded }
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({
@@ -46,26 +46,43 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _loadPage(_Page page) async {
     if (_busy) return;
-    final first = page == _Page.first;
-    final offset = first ? 0 : _nextOffset;
+    final offset = page == _Page.next ? _nextOffset : 0;
+    final endOffset = page == _Page.loaded ? _nextOffset : offset + _pageSize;
     setState(() {
       _loading = page;
       _failedPage = null;
     });
     try {
-      final items = await widget.repository.listNotifications(
-        limit: _pageSize,
-        offset: offset,
-      );
-      if (!mounted) return;
+      final items = <TripNotification>[];
+      var hasMore = false;
+      do {
+        final batch = await widget.repository.listNotifications(
+          limit: _pageSize,
+          offset: offset + items.length,
+        );
+        if (!mounted) return;
+        items.addAll(batch);
+        hasMore = batch.length == _pageSize;
+      } while (hasMore && offset + items.length < endOffset);
+
       setState(() {
-        _items = first
-            ? items
-            : {
-                for (final item in [..._items, ...items]) item.id: item,
-              }.values.toList();
+        final fetched = {for (final item in items) item.id: item};
+        _items = switch (page) {
+          _Page.first => items,
+          _Page.next => {
+            for (final item in _items) item.id: item,
+            ...fetched,
+          }.values.toList(),
+          _Page.loaded => [
+            ...fetched.values,
+            // New arrivals can push older cards beyond the fetched window.
+            if (hasMore)
+              for (final item in _items)
+                if (!fetched.containsKey(item.id)) item,
+          ],
+        };
         _nextOffset = offset + items.length;
-        _hasMore = items.length == _pageSize;
+        _hasMore = hasMore;
         _loading = null;
       });
     } catch (_) {
@@ -98,8 +115,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       return;
     }
     if (!mounted) return;
-    setState(() => _writing = false);
-    await _refresh();
+    setState(() {
+      _writing = false;
+      if (id != null) {
+        _items = [
+          for (final item in _items) item.id == id ? item.asRead() : item,
+        ];
+      }
+    });
+    await _loadPage(_Page.loaded);
   }
 
   @override
@@ -158,9 +182,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
     if (_failedPage case final page?) {
       return TripLoadError(
-        message: page == _Page.first
-            ? 'Не удалось загрузить уведомления'
-            : 'Не удалось загрузить следующие уведомления',
+        message: switch (page) {
+          _Page.first => 'Не удалось загрузить уведомления',
+          _Page.next => 'Не удалось загрузить следующие уведомления',
+          _Page.loaded => 'Не удалось обновить уведомления',
+        },
         onRetry: () => _loadPage(page),
       );
     }

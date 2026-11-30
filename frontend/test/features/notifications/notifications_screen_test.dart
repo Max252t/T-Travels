@@ -143,6 +143,108 @@ void main() {
     expect(find.text('Отметить прочитанным'), findsNothing);
   });
 
+  testWidgets('replays one PATCH after refreshing an expired access token', (
+    tester,
+  ) async {
+    var renewed = false;
+    final requests = <String>[];
+    await _pumpHome(
+      tester,
+      (request) async {
+        requests.add('${request.method} ${request.url.path}');
+        switch ((request.method, request.url.path)) {
+          case ('GET', _path):
+            return jsonResponse(200, [_notification(2, read: renewed)]);
+          case ('PATCH', '$_path/notice-2/read'):
+            expect(request.bodyBytes, isEmpty);
+            return renewed
+                ? noContent()
+                : errorResponse(401, 'INVALID_ACCESS_TOKEN');
+          case ('POST', '/api/v1/auth/refresh'):
+            expect(renewed, isFalse);
+            renewed = true;
+            return tokenResponse(rotatedTokens);
+          default:
+            fail('Unexpected request: ${request.method} ${request.url}');
+        }
+      },
+      accessToken: () =>
+          renewed ? rotatedTokens.accessToken : initialTokens.accessToken,
+    );
+
+    await _openFeed(tester);
+    await tester.tap(find.text('Отметить прочитанным'));
+    await tester.pumpAndSettle();
+    expect(requests, [
+      'GET $_path',
+      'PATCH $_path/notice-2/read',
+      'POST /api/v1/auth/refresh',
+      'PATCH $_path/notice-2/read',
+      'GET $_path',
+    ]);
+    expect(find.textContaining('Прочитано'), findsOneWidget);
+    expect(find.text('Повторить отметку'), findsNothing);
+  });
+
+  testWidgets('marking a notice keeps it visible on the loaded second page', (
+    tester,
+  ) async {
+    var marked = false;
+    final offsets = <String?>[];
+    await _pumpHome(tester, (request) async {
+      switch ((request.method, request.url.path)) {
+        case ('GET', _path):
+          final offset = request.url.queryParameters['offset'];
+          offsets.add(offset);
+          expect(request.url.queryParameters['limit'], '20');
+          return switch (offset) {
+            '0' => jsonResponse(200, [
+              _notification(0, event: 'expense_updated', read: true),
+              for (var index = 1; index < 20; index++)
+                _notification(index, read: true),
+            ]),
+            '20' => jsonResponse(200, [
+              _notification(20, event: 'settlement_completed', read: marked),
+            ]),
+            _ => fail('Unexpected offset: $offset'),
+          };
+        case ('PATCH', '$_path/notice-20/read'):
+          expect(marked, isFalse);
+          marked = true;
+          return noContent();
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    });
+
+    await _openFeed(tester);
+    await tester.scrollUntilVisible(
+      find.text('Загрузить ещё').hitTestable(),
+      500,
+    );
+    await tester.tap(find.text('Загрузить ещё'));
+    await tester.pumpAndSettle();
+    final action = find.text('Отметить прочитанным');
+    await tester.scrollUntilVisible(action.hitTestable(), 200);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+
+    expect(marked, isTrue);
+    expect(offsets, ['0', '20', '0', '20']);
+    final card = find.byKey(const ValueKey('notice-20'));
+    expect(find.text('Долг погашен').hitTestable(), findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.textContaining('Прочитано')),
+      findsOneWidget,
+    );
+    expect(action, findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Изменён расход').hitTestable(),
+      -500,
+    );
+    expect(find.text('Изменён расход').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('read-all reuses its key after a lost response and reopening', (
     tester,
   ) async {
@@ -198,8 +300,9 @@ void main() {
 
 Future<void> _pumpHome(
   WidgetTester tester,
-  Future<http.Response> Function(http.Request) handleFeed,
-) async {
+  Future<http.Response> Function(http.Request) handleFeed, {
+  String Function()? accessToken,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -208,10 +311,12 @@ Future<void> _pumpHome(
     request,
   ) async {
     expect(request.url.origin, testBaseUri.origin);
-    expect(
-      request.headers['authorization'],
-      'Bearer ${initialTokens.accessToken}',
-    );
+    if (request.url.path != '/api/v1/auth/refresh') {
+      expect(
+        request.headers['authorization'],
+        'Bearer ${accessToken?.call() ?? initialTokens.accessToken}',
+      );
+    }
     switch (request.url.path) {
       case '/api/v1/users/me':
         return jsonResponse(200, testUser);
