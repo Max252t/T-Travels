@@ -31,7 +31,13 @@ class AuthSession extends ChangeNotifier {
     required http.Client transport,
   }) : _transport = transport,
        _api = AuthApi(baseUri, transport) {
-    client = AuthenticatedClient(transport, baseUri, _snapshot, _refresh);
+    client = AuthenticatedClient(
+      transport,
+      baseUri,
+      _snapshot,
+      _refresh,
+      _retryTokenWrite,
+    );
   }
 
   final Uri baseUri;
@@ -154,7 +160,6 @@ class AuthSession extends ChangeNotifier {
   Future<void> _loadProfile(int generation) async {
     _setPhase(SessionPhase.loadingProfile);
     try {
-      if (_tokensNeedWrite) await _retryTokenWrite(generation);
       if (!_isCurrent(generation)) return;
       final user = await _api.currentUser(client);
       if (!_isCurrent(generation)) return;
@@ -227,12 +232,15 @@ class AuthSession extends ChangeNotifier {
   Future<void> _persist(int generation, AuthTokens tokens) =>
       _queueStorage(() => _writeTokens(generation, tokens));
 
-  Future<void> _retryTokenWrite(int generation) => _queueStorage(() async {
-    final tokens = _tokens;
-    if (_tokensNeedWrite && tokens != null) {
-      await _writeTokens(generation, tokens);
-    }
-  });
+  Future<void>? _retryTokenWrite(int generation) {
+    if (!_tokensNeedWrite || !_isCurrent(generation)) return null;
+    return _queueStorage(() async {
+      final tokens = _tokens;
+      if (_tokensNeedWrite && tokens != null) {
+        await _writeTokens(generation, tokens);
+      }
+    });
+  }
 
   Future<void> _writeTokens(int generation, AuthTokens tokens) async {
     if (!_isCurrent(generation)) return;

@@ -10,18 +10,32 @@ class AuthenticatedClient extends http.BaseClient {
     this._baseUri,
     this._session,
     this._refresh,
+    this._retryTokenWrite,
   );
 
   final http.Client _transport;
   final Uri _baseUri;
   final SessionSnapshot? Function() _session;
   final Future<SessionSnapshot?> Function(SessionSnapshot) _refresh;
+  final Future<void>? Function(int generation) _retryTokenWrite;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final session = _session();
+    var session = _session();
     if (session == null || !_isProtectedApi(request.url)) {
       return _transport.send(request);
+    }
+
+    if (_retryTokenWrite(session.generation) case final Future<void> write) {
+      await write;
+      final current = _session();
+      if (current == null || current.generation != session.generation) {
+        throw http.ClientException(
+          'Session ended before the request was sent',
+          request.url,
+        );
+      }
+      session = current;
     }
 
     request.headers['authorization'] = 'Bearer ${session.tokens.accessToken}';
@@ -40,6 +54,9 @@ class AuthenticatedClient extends http.BaseClient {
     if (renewed == null || retry == null) return response;
 
     final rejectedBody = await response.stream.toBytes();
+    if (_retryTokenWrite(session.generation) case final Future<void> write) {
+      await write;
+    }
     final current = _session();
     if (current?.generation != session.generation) {
       return http.StreamedResponse(

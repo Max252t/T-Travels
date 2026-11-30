@@ -407,53 +407,122 @@ void main() {
     expect(restarted.user?.name, 'Рома');
   });
 
-  test('Logout clears the rotated pair even during a retry write', () async {
-    FlutterSecureStorage.setMockInitialValues({});
-    const store = SecureTokenStore();
-    await store.write(initialTokens);
-    final retryWriteStarted = Completer<void>();
-    final finishRetryWrite = Completer<void>();
-    final failingStore = _FailOnceTokenStore(
-      beforeRetry: () async {
-        retryWriteStarted.complete();
-        await finishRetryWrite.future;
-      },
-    );
-    var profileRequests = 0;
-    final session = testSession(store: failingStore, (request) async {
-      switch (request.url.path) {
-        case '/api/v1/users/me':
-          profileRequests++;
-          return errorResponse(401, 'INVALID_ACCESS_TOKEN');
-        case '/api/v1/auth/refresh':
-          return tokenResponse(rotatedTokens);
-        case '/api/v1/auth/logout':
-          expect(jsonDecode(request.body), {
-            'refresh_token': rotatedTokens.refreshToken,
-          });
-          return noContent();
-        default:
-          throw StateError('Unexpected request ${request.url}');
-      }
-    });
-    addTearDown(session.dispose);
-    await session.restore();
-    expect(session.phase, SessionPhase.unavailable);
+  test(
+    'Retrying GET /trips saves the rotated pair across app restart',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      const store = SecureTokenStore();
+      await store.write(initialTokens);
+      final failingStore = _FailOnceTokenStore();
+      final tripTokens = <String?>[];
+      var refreshes = 0;
+      final session = testSession(store: failingStore, (request) async {
+        switch (request.url.path) {
+          case '/api/v1/users/me':
+            return jsonResponse(200, testUser);
+          case '/api/v1/trips':
+            expect(request.method, 'GET');
+            final authorization = request.headers['authorization'];
+            tripTokens.add(authorization);
+            return authorization == 'Bearer first-access'
+                ? errorResponse(401, 'INVALID_ACCESS_TOKEN')
+                : jsonResponse(200, {'items': []});
+          case '/api/v1/auth/refresh':
+            refreshes++;
+            expect(jsonDecode(request.body), {
+              'refresh_token': initialTokens.refreshToken,
+            });
+            return tokenResponse(rotatedTokens);
+          default:
+            throw StateError('Unexpected request ${request.url}');
+        }
+      });
+      await session.restore();
+      expect(session.phase, SessionPhase.signedIn);
+      final trips = testBaseUri.resolve('api/v1/trips');
 
-    final retry = session.retryProfile();
-    await Future.any([
-      retryWriteStarted.future,
-      retry.then((_) => fail('Retry completed without writing tokens')),
-    ]);
-    final logout = session.signOut();
-    finishRetryWrite.complete();
-    await Future.wait([retry, logout]);
+      await expectLater(
+        session.client.get(trips),
+        throwsA(
+          isA<AuthFailure>().having((e) => e.code, 'code', 'SESSION_STORAGE'),
+        ),
+      );
+      expect((await store.read())?.toJson(), initialTokens.toJson());
+      expect((await session.client.get(trips)).statusCode, 200);
+      expect(tripTokens, ['Bearer first-access', 'Bearer new-access']);
+      expect((await store.read())?.toJson(), rotatedTokens.toJson());
+      session.dispose();
 
-    expect(profileRequests, 1);
-    expect(session.phase, SessionPhase.signedOut);
-    expect(session.user, isNull);
-    expect(await store.read(), isNull);
-  });
+      final restarted = testSession(store: const SecureTokenStore(), (
+        request,
+      ) async {
+        expect(request.url.path, '/api/v1/users/me');
+        expect(request.headers['authorization'], 'Bearer new-access');
+        return jsonResponse(200, testUser);
+      });
+      addTearDown(restarted.dispose);
+      await restarted.restore();
+      expect(restarted.phase, SessionPhase.signedIn);
+      expect(restarted.user?.name, 'Рома');
+      expect(refreshes, 1);
+    },
+  );
+
+  test(
+    'Logout cancels the trips request waiting to persist rotated tokens',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      const store = SecureTokenStore();
+      await store.write(initialTokens);
+      final retryWriteStarted = Completer<void>();
+      final finishRetryWrite = Completer<void>();
+      final failingStore = _FailOnceTokenStore(
+        beforeRetry: () async {
+          retryWriteStarted.complete();
+          await finishRetryWrite.future;
+        },
+      );
+      final tripTokens = <String?>[];
+      final session = testSession(store: failingStore, (request) async {
+        switch (request.url.path) {
+          case '/api/v1/users/me':
+            return jsonResponse(200, testUser);
+          case '/api/v1/trips':
+            tripTokens.add(request.headers['authorization']);
+            return errorResponse(401, 'INVALID_ACCESS_TOKEN');
+          case '/api/v1/auth/refresh':
+            return tokenResponse(rotatedTokens);
+          case '/api/v1/auth/logout':
+            expect(jsonDecode(request.body), {
+              'refresh_token': rotatedTokens.refreshToken,
+            });
+            return noContent();
+          default:
+            throw StateError('Unexpected request ${request.url}');
+        }
+      });
+      addTearDown(session.dispose);
+      await session.restore();
+      expect(session.phase, SessionPhase.signedIn);
+      final trips = testBaseUri.resolve('api/v1/trips');
+      await expectLater(session.client.get(trips), throwsA(isA<AuthFailure>()));
+
+      final retry = expectLater(
+        session.client.get(trips),
+        throwsA(isA<http.ClientException>()),
+      );
+      await Future.any([retryWriteStarted.future, retry]);
+      expect(retryWriteStarted.isCompleted, isTrue);
+      final logout = session.signOut();
+      finishRetryWrite.complete();
+      await Future.wait([retry, logout]);
+
+      expect(tripTokens, ['Bearer first-access']);
+      expect(session.phase, SessionPhase.signedOut);
+      expect(session.user, isNull);
+      expect(await store.read(), isNull);
+    },
+  );
 
   test('Rejected refresh clears the stored session', () async {
     final store = MemoryTokenStore(initialTokens);
