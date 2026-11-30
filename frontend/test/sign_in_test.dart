@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:t_travels/main.dart' as app;
+import 'package:t_travels/app/travel_app.dart';
+
+import 'auth_test_support.dart';
 
 void main() {
   for (final width in [360.0, 390.0]) {
@@ -13,7 +15,12 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetViewInsets);
 
-      app.main();
+      final session = testSession(
+        (request) => throw StateError('Unexpected request'),
+      );
+      addTearDown(session.dispose);
+      await session.restore();
+      await tester.pumpWidget(TravelApp(session: session));
       await tester.pumpAndSettle();
 
       expect(find.text('Совместные поездки'), findsOneWidget);
@@ -72,13 +79,73 @@ void main() {
         tester.widget<EditableText>(passwordInput).focusNode.hasFocus,
         isTrue,
       );
-      expect(
-        tester
-            .widgetList<FilledButton>(find.byType(FilledButton))
-            .every((button) => !button.enabled),
-        isTrue,
-      );
+      expect(tester.widget<FilledButton>(signIn).enabled, isTrue);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'Failed automatic login returns to sign-in with email and no password',
+    (tester) async {
+      final calls = <String>[];
+      final session = testSession((request) async {
+        final route = request.url.path;
+        calls.add(route);
+        return switch (route) {
+          '/api/v1/auth/register' => jsonResponse(201, testUser),
+          '/api/v1/auth/login' when calls.length == 2 => errorResponse(
+            401,
+            'INVALID_CREDENTIALS',
+          ),
+          '/api/v1/auth/login' => tokenResponse(initialTokens),
+          '/api/v1/users/me' => jsonResponse(200, testUser),
+          '/api/v1/auth/logout' => noContent(),
+          _ => throw StateError('Unexpected route $route'),
+        };
+      });
+      addTearDown(session.dispose);
+      await session.restore();
+      await tester.pumpWidget(TravelApp(session: session));
+      await tester.tap(find.widgetWithText(FilledButton, 'Создать аккаунт'));
+      await tester.pumpAndSettle();
+      expect(find.text('Создание аккаунта'), findsOneWidget);
+      expect(find.text('Выбрать фото'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'Имя'), 'Рома');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Логин'),
+        'roma@example.com',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Пароль'),
+        'test-password',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Зарегистрироваться'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Аккаунт создан.'), findsOneWidget);
+      expect(find.textContaining('Неверный email или пароль.'), findsOneWidget);
+      expect(find.text('roma@example.com'), findsOneWidget);
+      final password = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Пароль'),
+      );
+      expect(password.controller!.text, isEmpty);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Пароль'),
+        'retry-password',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Войти'));
+      await tester.pumpAndSettle();
+      expect(find.text('Рома'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Выйти'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
+      expect(calls, [
+        '/api/v1/auth/register',
+        '/api/v1/auth/login',
+        '/api/v1/auth/login',
+        '/api/v1/users/me',
+        '/api/v1/auth/logout',
+      ]);
+    },
+  );
 }
