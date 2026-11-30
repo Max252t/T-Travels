@@ -20,6 +20,6 @@ abstract interface class SettlementsRepository {
   Future<SettlementHistoryPage> listHistory({
     required int limit,
     required int offset,
-    String? snapshotRevision,
+    required String snapshotRevision,
   });
 }

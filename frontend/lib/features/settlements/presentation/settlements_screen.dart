@@ -38,13 +38,20 @@ class _SettlementsScreenState extends State<SettlementsScreen> {
   String? _paymentNotice;
 
   Future<_SettlementData> _loadData() async {
-    final (overview, history) = await (
-      widget.repository.load(),
-      widget.repository.listHistory(
-        limit: settlementHistoryPageSize,
-        offset: 0,
-      ),
-    ).wait;
+    try {
+      return await _readData();
+    } on SettlementHistorySnapshotChanged {
+      return _readData();
+    }
+  }
+
+  Future<_SettlementData> _readData() async {
+    final overview = await widget.repository.load();
+    final history = await widget.repository.listHistory(
+      limit: settlementHistoryPageSize,
+      offset: 0,
+      snapshotRevision: overview.snapshotRevision,
+    );
     return (overview: overview, history: history);
   }
 

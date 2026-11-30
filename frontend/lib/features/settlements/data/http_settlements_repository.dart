@@ -31,11 +31,12 @@ class HttpSettlementsRepository implements SettlementsRepository {
 
   Future<TripSettlements?> _readConsistentPair() async {
     // The balances snapshot and suggestions financial revision are independent.
-    final (balancesJson, suggestionsJson) = await (
-      _getJson('balances'),
-      _getJson('settlements/suggestions'),
+    final (balancesResponse, suggestionsResponse) = await (
+      _get('balances'),
+      _get('settlements/suggestions'),
     ).wait;
-    final balances = (balancesJson as List<dynamic>)
+    final snapshotRevision = _snapshotRevision(balancesResponse);
+    final balances = (_decode(balancesResponse) as List<dynamic>)
         .cast<Map<String, dynamic>>()
         .map<ParticipantBalance>(
           (json) => (
@@ -51,7 +52,7 @@ class HttpSettlementsRepository implements SettlementsRepository {
     final remaining = {
       for (final balance in balances) balance.userId: balance.amountKopecks,
     };
-    final suggestions = suggestionsJson as Map<String, dynamic>;
+    final suggestions = _decode(suggestionsResponse) as Map<String, dynamic>;
     final transfers = <SuggestedTransfer>[];
     final transferItems = (suggestions['transfers'] as List<dynamic>)
         .cast<Map<String, dynamic>>();
@@ -84,17 +85,18 @@ class HttpSettlementsRepository implements SettlementsRepository {
     return TripSettlements(
       balances: balances,
       transfers: transfers,
+      snapshotRevision: snapshotRevision,
       financialRevision: suggestions['revision'] as int,
       hasOpenDisputes: suggestions['has_open_disputes'] as bool,
       optimal: suggestions['optimal'] as bool,
     );
   }
 
-  Future<Object?> _getJson(String resource) async {
+  Future<http.Response> _get(String resource) async {
     final uri = _tripUri.resolve(resource);
     final response = await _send(http.Request('GET', uri));
     _expectStatus(response, uri, 200);
-    return _decode(response);
+    return response;
   }
 
   @override
@@ -128,7 +130,7 @@ class HttpSettlementsRepository implements SettlementsRepository {
   Future<SettlementHistoryPage> listHistory({
     required int limit,
     required int offset,
-    String? snapshotRevision,
+    required String snapshotRevision,
   }) async {
     final uri = _tripUri
         .resolve('settlements')
@@ -136,7 +138,7 @@ class HttpSettlementsRepository implements SettlementsRepository {
           queryParameters: {
             'limit': '$limit',
             'offset': '$offset',
-            'revision': ?snapshotRevision,
+            'revision': snapshotRevision,
           },
         );
     final response = await _send(http.Request('GET', uri));
@@ -145,11 +147,8 @@ class HttpSettlementsRepository implements SettlementsRepository {
       throw const SettlementHistorySnapshotChanged();
     }
     _expectStatus(response, uri, 200);
-    final revision = response.headers['x-snapshot-revision'];
-    if (revision == null || !RegExp(r'^[1-9]\d*$').hasMatch(revision)) {
-      throw const FormatException('Missing or invalid X-Snapshot-Revision');
-    }
-    if (snapshotRevision != null && revision != snapshotRevision) {
+    final revision = _snapshotRevision(response);
+    if (revision != snapshotRevision) {
       throw const SettlementHistorySnapshotChanged();
     }
     final entries = (_decode(response) as List<dynamic>)
@@ -186,6 +185,14 @@ class HttpSettlementsRepository implements SettlementsRepository {
 
   static Object? _decode(http.Response response) =>
       jsonDecode(utf8.decode(response.bodyBytes));
+
+  static String _snapshotRevision(http.Response response) {
+    final revision = response.headers['x-snapshot-revision'];
+    if (revision == null || !RegExp(r'^[1-9]\d*$').hasMatch(revision)) {
+      throw const FormatException('Missing or invalid X-Snapshot-Revision');
+    }
+    return revision;
+  }
 
   static String? _errorCode(http.Response response) {
     try {

@@ -220,7 +220,11 @@ void main() {
             transfers: _transfer(remaining),
           );
         case ('GET', _historyPath):
-          expect(request.url.queryParameters, {'limit': '20', 'offset': '0'});
+          expect(request.url.queryParameters, {
+            'limit': '20',
+            'offset': '0',
+            'revision': '27',
+          });
           if (failNextHistory) {
             failNextHistory = false;
             return http.Response('', 503);
@@ -410,6 +414,65 @@ void main() {
     },
   );
 
+  testWidgets('loads one snapshot when a payment lands before history', (
+    tester,
+  ) async {
+    var balanceReads = 0;
+    var suggestionReads = 0;
+    final historyRevisions = <String?>[];
+    final freshHistory = Completer<http.Response>();
+    var recorded = false;
+    await _pumpScreen(
+      tester,
+      (request) async {
+        switch ((request.method, request.url.path)) {
+          case ('GET', _balancesPath):
+            balanceReads++;
+            return _balances(
+              recorded ? 0 : 50000,
+              revision: recorded ? '28' : '27',
+            );
+          case ('GET', _suggestionsPath):
+            suggestionReads++;
+            return _suggestions(
+              revision: recorded ? 12 : 11,
+              transfers: recorded ? [] : _transfer(50000),
+            );
+          case ('GET', _historyPath):
+            expect(request.url.queryParameters['offset'], '0');
+            final revision = request.url.queryParameters['revision'];
+            historyRevisions.add(revision);
+            if (!recorded) {
+              expect(revision, '27');
+              recorded = true;
+              return errorResponse(409, 'SNAPSHOT_REVISION_CONFLICT');
+            }
+            expect(revision, '28');
+            return freshHistory.future;
+          default:
+            fail('Unexpected request: ${request.method} ${request.url}');
+        }
+      },
+      currentUserId: _annaId,
+      settle: false,
+    );
+    await tester.pump();
+
+    expect(balanceReads, 2);
+    expect(suggestionReads, 2);
+    expect(historyRevisions, ['27', '28']);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Отметить погашение'), findsNothing);
+    expect(find.text('Аня → Рома · 500 ₽'), findsNothing);
+
+    freshHistory.complete(_history([_historyEntry(amount: 50000)], '28'));
+    await tester.pumpAndSettle();
+    expect(find.text('Все рассчитались'), findsOneWidget);
+    expect(find.text('История погашений'), findsOneWidget);
+    expect(find.text('Аня → Рома · 500 ₽'), findsOneWidget);
+    expect(find.text('Отметить погашение'), findsNothing);
+  });
+
   testWidgets('restarts history after a page snapshot conflict', (
     tester,
   ) async {
@@ -417,7 +480,11 @@ void main() {
     await _pumpScreen(tester, (request) async {
       switch ((request.method, request.url.path)) {
         case ('GET', _balancesPath):
-          return _balances(0, includeFormer: true);
+          return _balances(
+            0,
+            includeFormer: true,
+            revision: queries.length < 2 ? '58' : '59',
+          );
         case ('GET', _suggestionsPath):
           return _suggestions();
         case ('GET', _historyPath):
@@ -449,9 +516,9 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, 'Загрузить ещё переводы');
     expect(queries, [
-      {'limit': '20', 'offset': '0'},
+      {'limit': '20', 'offset': '0', 'revision': '58'},
       {'limit': '20', 'offset': '20', 'revision': '58'},
-      {'limit': '20', 'offset': '0'},
+      {'limit': '20', 'offset': '0', 'revision': '59'},
     ]);
     expect(find.text('Лена → Рома · 100 ₽'), findsNothing);
     expect(find.text('Лена → Рома · 150 ₽'), findsOneWidget);
@@ -534,12 +601,16 @@ List<Map<String, Object>> _transfer(int amount) => [
   {'from_user_id': _annaId, 'to_user_id': _romaId, 'amount': amount},
 ];
 
-http.Response _balances(int amount, {bool includeFormer = false}) => _snapshot([
+http.Response _balances(
+  int amount, {
+  bool includeFormer = false,
+  String revision = '27',
+}) => _snapshot([
   {'user_id': _romaId, 'name': 'Рома', 'balance': amount, 'active': true},
   {'user_id': _annaId, 'name': 'Аня', 'balance': -amount, 'active': true},
   if (includeFormer)
     {'user_id': _formerId, 'name': 'Лена', 'balance': 0, 'active': false},
-], revision: '27');
+], revision: revision);
 
 Map<String, Object> _historyEntry({
   String id = '3e3973d8-a4d9-4b1f-a310-fb75bb007b7f',
@@ -556,7 +627,7 @@ Map<String, Object> _historyEntry({
 
 http.Response _history([
   List<Map<String, Object>> entries = const [],
-  String revision = '58',
+  String revision = '27',
 ]) => _snapshot(entries, revision: revision);
 
 http.Response _snapshot(Object body, {required String revision}) {

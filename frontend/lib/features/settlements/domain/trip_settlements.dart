@@ -12,6 +12,7 @@ class TripSettlements {
   const TripSettlements({
     required this.balances,
     required this.transfers,
+    required this.snapshotRevision,
     required this.financialRevision,
     required this.hasOpenDisputes,
     required this.optimal,
@@ -19,6 +20,7 @@ class TripSettlements {
 
   final List<ParticipantBalance> balances;
   final List<SuggestedTransfer> transfers;
+  final String snapshotRevision;
   final int financialRevision;
   final bool hasOpenDisputes;
   final bool optimal;
