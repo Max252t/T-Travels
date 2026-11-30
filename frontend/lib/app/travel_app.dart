@@ -95,10 +95,12 @@ class _SessionGateState extends State<_SessionGate> {
 
   Widget _tripsHome(BuildContext context) {
     final api = ApiScope.of(context);
+    final user = _session.user!;
     return TripsScreen(
-      key: ValueKey(_session.user!.id),
+      key: ValueKey(user.id),
       repository: HttpTripsRepository(api.client, api.baseUri),
       onSignOut: _session.signOut,
+      knownUserNames: {user.id: user.name},
     );
   }
 
