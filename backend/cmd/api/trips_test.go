@@ -604,7 +604,7 @@ func TestTripsPostgres(t *testing.T) {
 	checkCode(upload(owner, 26, make([]byte, trips.MaxReceiptSize+1)), 413, "RECEIPT_TOO_LARGE")
 	check(upload(outsider, 26, firstFile), 404)
 	check(call("GET", receiptPath, member, 0, ""), 404)
-	gate := &pausedReceiptStore{Store: storage, started: make(chan string, 1), release: make(chan struct{})}
+	gate := &pausedReceiptStore{ReceiptStore: storage, started: make(chan string, 1), release: make(chan struct{})}
 	delayedRouter := newRouter(authService, trips.NewService(pool, gate))
 	request := uploadRequest(owner, 26, firstFile)
 	response := httptest.NewRecorder()
@@ -700,7 +700,7 @@ func TestTripsPostgres(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM receipt_cleanup WHERE object_key = ANY($1::text[])`, []string{firstKey, secondKey}).Scan(&remainingJobs); err != nil || remainingJobs != 0 {
 		t.Fatal("object cleanup did not clear completed records")
 	}
-	revoked := &pausedReceiptStore{Store: storage, started: make(chan string, 1), release: make(chan struct{})}
+	revoked := &pausedReceiptStore{ReceiptStore: storage, started: make(chan string, 1), release: make(chan struct{})}
 	revokedRouter := newRouter(authService, trips.NewService(pool, revoked))
 	revokedRequest := uploadRequest(member, 42, firstFile)
 	revokedResponse := httptest.NewRecorder()
@@ -732,7 +732,7 @@ func TestTripsPostgres(t *testing.T) {
 }
 
 type pausedReceiptStore struct {
-	*receipts.Store
+	trips.ReceiptStore
 	started chan string
 	release chan struct{}
 }
@@ -741,7 +741,7 @@ func (s *pausedReceiptStore) Put(ctx context.Context, key, contentType string, d
 	s.started <- key
 	select {
 	case <-s.release:
-		return s.Store.Put(ctx, key, contentType, data)
+		return s.ReceiptStore.Put(ctx, key, contentType, data)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
