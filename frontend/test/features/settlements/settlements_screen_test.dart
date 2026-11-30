@@ -118,6 +118,50 @@ void main() {
     expect(find.text('В поездке есть спорные расходы'), findsOneWidget);
   });
 
+  testWidgets('displays only consistent balances and suggested transfers', (
+    tester,
+  ) async {
+    var balanceReads = 0;
+    var suggestionReads = 0;
+    final refreshedSuggestions = Completer<http.Response>();
+    await _pumpScreen(tester, (request) async {
+      switch ((request.method, request.url.path)) {
+        case ('GET', _balancesPath):
+          return _balances(++balanceReads == 1 ? 0 : 75000);
+        case ('GET', _suggestionsPath):
+          if (++suggestionReads > 1) return refreshedSuggestions.future;
+          return _suggestions(
+            transfers: const [
+              {'from_user_id': _annaId, 'to_user_id': _romaId, 'amount': 50000},
+            ],
+          );
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    }, settle: false);
+    await tester.pump();
+
+    expect(balanceReads, 2);
+    expect(suggestionReads, 2);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Аня → Рома · 500 ₽'), findsNothing);
+    expect(find.text('0 ₽'), findsNothing);
+    expect(find.text('Все рассчитались'), findsNothing);
+
+    refreshedSuggestions.complete(
+      _suggestions(
+        transfers: const [
+          {'from_user_id': _annaId, 'to_user_id': _romaId, 'amount': 75000},
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('+750 ₽'), findsOneWidget);
+    expect(find.text('−750 ₽'), findsOneWidget);
+    expect(find.text('Аня → Рома · 750 ₽'), findsOneWidget);
+  });
+
   testWidgets('shows settled balances and refreshes both responses', (
     tester,
   ) async {
@@ -177,7 +221,11 @@ void main() {
 Finder _rowFor(String name) =>
     find.ancestor(of: find.text(name), matching: find.byType(Row));
 
-Future<void> _pumpScreen(WidgetTester tester, MockClientHandler handle) async {
+Future<void> _pumpScreen(
+  WidgetTester tester,
+  MockClientHandler handle, {
+  bool settle = true,
+}) async {
   final client = MockClient(handle);
   addTearDown(client.close);
   await tester.pumpWidget(
@@ -189,7 +237,7 @@ Future<void> _pumpScreen(WidgetTester tester, MockClientHandler handle) async {
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 http.Response _balances(int amount) {

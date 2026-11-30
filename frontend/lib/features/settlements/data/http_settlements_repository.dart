@@ -20,6 +20,15 @@ class HttpSettlementsRepository implements SettlementsRepository {
 
   @override
   Future<TripSettlements> load() async {
+    final settlements =
+        await _readConsistentPair() ?? await _readConsistentPair();
+    if (settlements == null) {
+      throw const FormatException('Balances and suggested transfers disagree');
+    }
+    return settlements;
+  }
+
+  Future<TripSettlements?> _readConsistentPair() async {
     // The balances snapshot and suggestions financial revision are independent.
     final (balancesJson, suggestionsJson) = await (
       _getJson('balances'),
@@ -38,13 +47,40 @@ class HttpSettlementsRepository implements SettlementsRepository {
     final names = {
       for (final balance in balances) balance.userId: balance.name,
     };
+    final remaining = {
+      for (final balance in balances) balance.userId: balance.amountKopecks,
+    };
     final suggestions = suggestionsJson as Map<String, dynamic>;
+    final transfers = <SuggestedTransfer>[];
+    final transferItems = (suggestions['transfers'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    // Applying the suggested transfers must clear every participant's balance.
+    for (final json in transferItems) {
+      final fromId = json['from_user_id'] as String;
+      final toId = json['to_user_id'] as String;
+      final amount = json['amount'] as int;
+      final fromBalance = remaining[fromId];
+      final toBalance = remaining[toId];
+      if (fromBalance == null ||
+          toBalance == null ||
+          amount <= 0 ||
+          fromBalance > -amount ||
+          toBalance < amount) {
+        return null;
+      }
+      remaining[fromId] = fromBalance + amount;
+      remaining[toId] = toBalance - amount;
+      transfers.add((
+        fromName: names[fromId]!,
+        toName: names[toId]!,
+        amountKopecks: amount,
+      ));
+    }
+    if (remaining.values.any((amount) => amount != 0)) return null;
+
     return TripSettlements(
       balances: balances,
-      transfers: (suggestions['transfers'] as List<dynamic>)
-          .cast<Map<String, dynamic>>()
-          .map((json) => _readTransfer(json, names))
-          .toList(),
+      transfers: transfers,
       hasOpenDisputes: suggestions['has_open_disputes'] as bool,
       optimal: suggestions['optimal'] as bool,
     );
@@ -64,21 +100,5 @@ class HttpSettlementsRepository implements SettlementsRepository {
       );
     }
     return jsonDecode(utf8.decode(response.bodyBytes));
-  }
-
-  static SuggestedTransfer _readTransfer(
-    Map<String, dynamic> json,
-    Map<String, String> names,
-  ) {
-    final fromName = names[json['from_user_id']];
-    final toName = names[json['to_user_id']];
-    if (fromName == null || toName == null) {
-      throw const FormatException('Transfer participant missing from balances');
-    }
-    return (
-      fromName: fromName,
-      toName: toName,
-      amountKopecks: json['amount'] as int,
-    );
   }
 }
