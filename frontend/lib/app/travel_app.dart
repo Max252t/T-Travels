@@ -99,6 +99,7 @@ class _SessionGateState extends State<_SessionGate> {
     return TripsScreen(
       key: ValueKey(user.id),
       repository: HttpTripsRepository(api.client, api.baseUri),
+      currentUserId: user.id,
       onSignOut: _session.signOut,
       knownUserNames: {user.id: user.name},
     );

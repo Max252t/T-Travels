@@ -15,10 +15,12 @@ class TripDetailsScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.tripId,
+    this.currentUserId,
   });
 
   final TripsRepository repository;
   final String tripId;
+  final String? currentUserId;
 
   @override
   State<TripDetailsScreen> createState() => _TripDetailsScreenState();
@@ -45,6 +47,7 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
                 _TripDetails(
                   trip: snapshot.requireData,
                   repository: widget.repository,
+                  currentUserId: widget.currentUserId,
                 )
               else
                 TripLoadError(
@@ -62,10 +65,15 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
 }
 
 class _TripDetails extends StatelessWidget {
-  const _TripDetails({required this.trip, required this.repository});
+  const _TripDetails({
+    required this.trip,
+    required this.repository,
+    required this.currentUserId,
+  });
 
   final Trip trip;
   final TripsRepository repository;
+  final String? currentUserId;
 
   @override
   Widget build(BuildContext context) {
@@ -167,6 +175,7 @@ class _TripDetails extends StatelessWidget {
                     trip.id,
                   ),
                   tripName: details.name,
+                  currentUserId: currentUserId,
                 ),
               ),
             );
