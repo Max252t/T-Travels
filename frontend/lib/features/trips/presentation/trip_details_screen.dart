@@ -1,0 +1,155 @@
+import 'package:flutter/material.dart';
+
+import '../../../app/app_theme.dart';
+import '../domain/trip.dart';
+import '../domain/trips_repository.dart';
+import 'trip_widgets.dart';
+
+class TripDetailsScreen extends StatefulWidget {
+  const TripDetailsScreen({
+    super.key,
+    required this.repository,
+    required this.tripId,
+  });
+
+  final TripsRepository repository;
+  final String tripId;
+
+  @override
+  State<TripDetailsScreen> createState() => _TripDetailsScreenState();
+}
+
+class _TripDetailsScreenState extends State<TripDetailsScreen> {
+  late Future<Trip> _trip = widget.repository.getTrip(widget.tripId);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: const TripAppBar('О поездке'),
+    body: SafeArea(
+      top: false,
+      child: FutureBuilder<Trip>(
+        future: _trip,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (snapshot.hasData)
+                _TripDetails(
+                  trip: snapshot.requireData,
+                  repository: widget.repository,
+                )
+              else
+                TripLoadError(
+                  message: 'Не удалось загрузить карточку поездки',
+                  onRetry: () => setState(
+                    () => _trip = widget.repository.getTrip(widget.tripId),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
+class _TripDetails extends StatelessWidget {
+  const _TripDetails({required this.trip, required this.repository});
+
+  final Trip trip;
+  final TripsRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    final details = trip.details;
+    final text = Theme.of(context).textTheme;
+    final dates = MaterialLocalizations.of(context);
+    final start = dates.formatCompactDate(details.startDate);
+    final end = dates.formatCompactDate(details.endDate);
+    final period = start == end ? start : '$start – $end';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        TripSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (trip.hasCover)
+                TripCoverImage(
+                  repository: repository,
+                  tripId: trip.id,
+                  height: 115,
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(15, 12, 15, 13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      details.name,
+                      style: text.headlineSmall?.copyWith(fontSize: 22),
+                    ),
+                    Text(details.destination, style: text.bodyMedium),
+                    Text(
+                      '$period · ${tripStatus(details)}',
+                      style: text.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        TripSurface(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            spacing: 12,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [
+                    Text('Бюджет поездки', style: text.labelMedium),
+                    Text(tripBudget(trip), style: text.displaySmall),
+                  ],
+                ),
+              ),
+              const Image(
+                image: AssetImage('assets/trips/budget.png'),
+                width: 42,
+                height: 42,
+                excludeFromSemantics: true,
+              ),
+            ],
+          ),
+        ),
+        DecoratedBox(
+          decoration: const BoxDecoration(
+            color: Color(0xFFF5F7F6),
+            borderRadius: fieldRadius,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 5,
+              children: [
+                Text('Ваша роль', style: text.labelMedium),
+                Text(
+                  trip.role == 'owner' ? 'Организатор' : 'Участник',
+                  style: text.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
