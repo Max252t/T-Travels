@@ -1,9 +1,11 @@
+import 'dart:convert';
+
 import 'package:uuid/uuid.dart';
 
 import 'expense.dart';
 
 class ExpenseDraft {
-  final _keys = <(ExpenseDetails, String), String>{};
+  final _keys = <(ExpenseDetails, ExpenseSplitType, String), String>{};
   ExpenseInput? _lastInput;
 
   ExpenseInput? get lastInput => _lastInput;
@@ -12,7 +14,8 @@ class ExpenseDraft {
     _lastInput = input;
     return _keys.putIfAbsent((
       input.details,
-      input.participantIds.join(','),
+      input.splitType,
+      jsonEncode(input.shares),
     ), const Uuid().v4);
   }
 }

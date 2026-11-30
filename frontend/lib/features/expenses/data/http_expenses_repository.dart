@@ -82,9 +82,16 @@ class HttpExpensesRepository implements ExpensesRepository {
         'date': details.date.toIso8601String().split('T').first,
         'category': details.category,
         'payer_id': details.payerId,
-        'split_type': 'equal',
+        'split_type': input.splitType.name,
         'participants': [
-          for (final id in input.participantIds) {'user_id': id},
+          for (final share in input.shares.entries)
+            {
+              'user_id': share.key,
+              if (input.splitType == ExpenseSplitType.exact)
+                'amount': share.value!,
+              if (input.splitType == ExpenseSplitType.percentage)
+                'basis_points': share.value!,
+            },
         ],
       });
     final response = await _send(request);

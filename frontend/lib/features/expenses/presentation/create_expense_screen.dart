@@ -26,8 +26,21 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
   static const _saveFailure = 'Не удалось подтвердить сохранение расхода.';
 
   final _form = GlobalKey<FormState>();
-  final _shares = GlobalKey<FormFieldState<Set<String>>>();
   late final _initial = widget.draft.lastInput;
+  late final _submittedIds = _initial?.shares.keys.toSet() ?? <String>{};
+  late Set<String> _selectedIds = _submittedIds;
+  late ExpenseSplitType _splitType =
+      _initial?.splitType ?? ExpenseSplitType.equal;
+  late final _shareTexts = <ExpenseSplitType, Map<String, String>>{
+    ExpenseSplitType.exact: {},
+    ExpenseSplitType.percentage: {},
+    if (_initial case final input?)
+      if (input.splitType != ExpenseSplitType.equal)
+        input.splitType: {
+          for (final share in input.shares.entries)
+            share.key: formatRubleAmount(share.value!),
+        },
+  };
   late final _title = TextEditingController(text: _initial?.details.title);
   late final _amount = TextEditingController(
     text: switch (_initial) {
@@ -60,16 +73,55 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
     if (mounted && date != null) setState(() => _date = date);
   }
 
+  int? _parseShare(String text) => switch (_splitType) {
+    ExpenseSplitType.equal => null,
+    ExpenseSplitType.exact => parseRubleAmount(text),
+    ExpenseSplitType.percentage =>
+      RegExp(r'^\d+(?:[,.]\d{1,2})?$').hasMatch(text.trim())
+          ? parseRubleAmount(text)
+          : null,
+  };
+
+  int? get _splitDifference {
+    final target = switch (_splitType) {
+      ExpenseSplitType.equal => null,
+      ExpenseSplitType.exact => parseRubleAmount(_amount.text),
+      ExpenseSplitType.percentage => 10000,
+    };
+    if (target == null || target <= 0) return null;
+
+    var difference = target;
+    final texts = _shareTexts[_splitType]!;
+    for (final id in _selectedIds) {
+      final text = texts[id]?.trim() ?? '';
+      if (text.isEmpty) continue;
+      final share = _parseShare(text);
+      if (share == null) return null;
+      difference -= share;
+    }
+    return difference;
+  }
+
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
+    if (_splitType != ExpenseSplitType.equal && _splitDifference != 0) return;
     FocusScope.of(context).unfocus();
-    final input = ExpenseInput((
-      title: _title.text.trim(),
-      amountKopecks: parseRubleAmount(_amount.text)!,
-      date: _date,
-      category: _category!,
-      payerId: _payerId!,
-    ), _shares.currentState!.value!);
+    final input = ExpenseInput(
+      (
+        title: _title.text.trim(),
+        amountKopecks: parseRubleAmount(_amount.text)!,
+        date: _date,
+        category: _category!,
+        payerId: _payerId!,
+      ),
+      _splitType,
+      {
+        for (final id in _selectedIds)
+          id: _splitType == ExpenseSplitType.equal
+              ? null
+              : _parseShare(_shareTexts[_splitType]![id]!)!,
+      },
+    );
     final key = widget.draft.recordAttempt(input);
     setState(() {
       _saving = true;
@@ -108,7 +160,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
               return const Center(child: CircularProgressIndicator());
             }
             final members = snapshot.data;
-            if (members == null || members.isEmpty) {
+            if (members == null || (members.isEmpty && _initial == null)) {
               return ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -130,11 +182,10 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
 
   Widget _buildForm(List<ExpenseMember> members) {
     final memberIds = members.map((member) => member.id).toSet();
-    final submittedShares = _initial?.participantIds.toSet() ?? <String>{};
     final submittedPayer = _initial?.details.payerId;
     final splitMembers = [
       ...members,
-      for (final id in submittedShares.difference(memberIds))
+      for (final id in _submittedIds.difference(memberIds))
         (id: id, name: 'Бывший участник'),
     ];
     final textTheme = Theme.of(context).textTheme;
@@ -168,6 +219,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                 TextFormField(
                   enabled: !_saving,
                   controller: _amount,
+                  onChanged: (_) {
+                    if (_splitType == ExpenseSplitType.exact) setState(() {});
+                  },
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
@@ -240,10 +294,9 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                       value == null ? 'Выберите плательщика' : null,
                 ),
               ),
-              Text('Разделить поровну', style: textTheme.titleMedium),
+              Text('Участники расхода', style: textTheme.titleMedium),
               FormField<Set<String>>(
-                key: _shares,
-                initialValue: submittedShares,
+                initialValue: _submittedIds,
                 validator: (value) {
                   if (value == null || value.isEmpty) {
                     return 'Выберите хотя бы одного участника';
@@ -273,6 +326,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                                     ids.remove(member.id);
                                   }
                                   field.didChange(ids);
+                                  setState(() => _selectedIds = ids);
                                 },
                         ),
                       if (field.errorText case final error?)
@@ -284,6 +338,7 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
                   ),
                 ),
               ),
+              if (_selectedIds.isNotEmpty) ..._buildSplitFields(splitMembers),
               if (_saveError case final error?) _errorText(error),
               FilledButton(
                 onPressed: _saving ? null : _save,
@@ -300,6 +355,76 @@ class _CreateExpenseScreenState extends State<CreateExpenseScreen> {
         ],
       ),
     );
+  }
+
+  List<Widget> _buildSplitFields(List<ExpenseMember> members) {
+    final difference = _splitDifference;
+    final unit = _splitType == ExpenseSplitType.exact ? '₽' : '%';
+    final remaining = difference == null
+        ? null
+        : '${formatRubleAmount(difference.abs())}\u00a0$unit';
+    return [
+      _field(
+        DropdownButtonFormField<ExpenseSplitType>(
+          initialValue: _splitType,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Способ деления'),
+          items: const [
+            DropdownMenuItem(
+              value: ExpenseSplitType.equal,
+              child: Text('Поровну'),
+            ),
+            DropdownMenuItem(
+              value: ExpenseSplitType.exact,
+              child: Text('По суммам'),
+            ),
+            DropdownMenuItem(
+              value: ExpenseSplitType.percentage,
+              child: Text('По процентам'),
+            ),
+          ],
+          onChanged: _saving
+              ? null
+              : (value) => setState(() => _splitType = value!),
+        ),
+      ),
+      if (_splitType != ExpenseSplitType.equal)
+        for (final member in members)
+          if (_selectedIds.contains(member.id))
+            _field(
+              TextFormField(
+                key: ValueKey((_splitType, member.id)),
+                enabled: !_saving,
+                initialValue: _shareTexts[_splitType]![member.id],
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Доля · ${member.name}',
+                  suffixText: unit,
+                ),
+                onChanged: (text) =>
+                    setState(() => _shareTexts[_splitType]![member.id] = text),
+                validator: (text) => _parseShare(text ?? '') == null
+                    ? 'Введите долю с точностью до двух знаков'
+                    : null,
+              ),
+            ),
+      if (remaining != null)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            switch (difference!) {
+              > 0 => 'Осталось распределить $remaining',
+              < 0 => 'Превышение на $remaining',
+              _ => 'Распределено полностью',
+            },
+            style: difference < 0
+                ? TextStyle(color: Theme.of(context).colorScheme.error)
+                : null,
+          ),
+        ),
+    ];
   }
 
   Widget _field(Widget child) => TripSurface(radius: fieldRadius, child: child);
