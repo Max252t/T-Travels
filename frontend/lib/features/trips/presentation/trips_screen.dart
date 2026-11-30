@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../app/app_theme.dart';
 import '../domain/trip.dart';
+import '../domain/trip_creation_draft.dart';
 import '../domain/trips_repository.dart';
 import 'create_trip_screen.dart';
 import 'trip_details_screen.dart';
@@ -28,8 +29,10 @@ class _TripsScreenState extends State<TripsScreen> {
   static const _pageSize = 20;
 
   List<Trip> _trips = [];
+  TripCreationDraft _draft = TripCreationDraft();
   int _nextOffset = 0;
   int _generation = 0;
+  int _coverRevision = 0;
   bool _hasMore = false;
   bool _loadingFirstPage = false;
   bool _loadingMore = false;
@@ -58,6 +61,7 @@ class _TripsScreenState extends State<TripsScreen> {
       if (!mounted || generation != _generation) return;
       setState(() {
         _trips = page;
+        _coverRevision++;
         _nextOffset = page.length;
         _hasMore = page.length == _pageSize;
         _loadingFirstPage = false;
@@ -103,25 +107,27 @@ class _TripsScreenState extends State<TripsScreen> {
     }
   }
 
-  Future<void> _openCreate() async {
+  Future<void> _openCreate({bool startOver = false}) async {
+    if (startOver) _draft = TripCreationDraft();
     Trip? created;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => CreateTripScreen(
           repository: widget.repository,
+          draft: _draft,
           imagePicker: widget.imagePicker,
           onCreated: (trip) => created = trip,
         ),
       ),
     );
+    if (!mounted) return;
     final trip = created;
-    if (!mounted || trip == null) return;
-    setState(
-      () => _trips = [
-        trip,
-        ..._trips.where((existing) => existing.id != trip.id),
-      ],
-    );
+    if (trip != null) {
+      setState(() {
+        _draft = TripCreationDraft();
+        _trips = [trip, ..._trips.where((existing) => existing.id != trip.id)];
+      });
+    }
     await _loadFirstPage();
   }
 
@@ -176,7 +182,7 @@ class _TripsScreenState extends State<TripsScreen> {
           }
           final trip = _trips[index];
           return _TripCard(
-            key: ValueKey(trip.id),
+            key: ValueKey((trip.id, _coverRevision)),
             repository: widget.repository,
             trip: trip,
             onTap: () => _openTrip(trip),
@@ -199,11 +205,7 @@ class _TripsScreenState extends State<TripsScreen> {
             style: text.headlineSmall?.copyWith(fontSize: 21),
           ),
           Text('Создайте свою первую поездку.', style: text.bodySmall),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(178, 44)),
-            onPressed: _openCreate,
-            child: const Text('Создать поездку'),
-          ),
+          _createActions(compact: true),
         ],
       ),
     );
@@ -231,13 +233,36 @@ class _TripsScreenState extends State<TripsScreen> {
           onPressed: _loadMore,
           child: const Text('Загрузить ещё'),
         ),
-      FilledButton(
-        style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-        onPressed: _openCreate,
-        child: const Text('Создать поездку'),
-      ),
+      _createActions(),
     ],
   );
+
+  Widget _createActions({bool compact = false}) {
+    final hasPendingCreation = _draft.details != null;
+    return Column(
+      crossAxisAlignment: compact
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: compact ? const Size(178, 44) : const Size(0, 48),
+          ),
+          onPressed: _openCreate,
+          child: Text(
+            hasPendingCreation ? 'Продолжить создание' : 'Создать поездку',
+          ),
+        ),
+        if (hasPendingCreation)
+          FilledButton(
+            style: secondaryButtonStyle,
+            onPressed: () => _openCreate(startOver: true),
+            child: const Text('Начать заново'),
+          ),
+      ],
+    );
+  }
 }
 
 class _TripCard extends StatelessWidget {

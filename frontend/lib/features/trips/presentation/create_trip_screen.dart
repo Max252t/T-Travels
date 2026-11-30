@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../app/app_theme.dart';
 import '../domain/trip.dart';
+import '../domain/trip_creation_draft.dart';
 import '../domain/trips_repository.dart';
 import 'trip_widgets.dart';
 
@@ -12,11 +13,13 @@ class CreateTripScreen extends StatefulWidget {
   const CreateTripScreen({
     super.key,
     required this.repository,
+    required this.draft,
     required this.onCreated,
     this.imagePicker,
   });
 
   final TripsRepository repository;
+  final TripCreationDraft draft;
   final ValueChanged<Trip> onCreated;
   final ImagePicker? imagePicker;
 
@@ -25,21 +28,31 @@ class CreateTripScreen extends StatefulWidget {
 }
 
 class _CreateTripScreenState extends State<CreateTripScreen> {
+  static const _createError =
+      'Не удалось подтвердить создание поездки. Попробуйте ещё раз.';
+
   final _formKey = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _destination = TextEditingController();
-  final _budget = TextEditingController();
+  late final _initialDetails = widget.draft.details;
+  late final _name = TextEditingController(text: _initialDetails?.name);
+  late final _destination = TextEditingController(
+    text: _initialDetails?.destination,
+  );
+  late final _budget = TextEditingController(
+    text: switch (_initialDetails) {
+      final details? => formatTripAmount(details.budgetKopecks),
+      null => null,
+    },
+  );
   final _uuid = const Uuid();
-  final _createKeys = <TripDetails, String>{};
   late final _imagePicker = widget.imagePicker ?? ImagePicker();
 
-  DateTime? _startDate;
-  DateTime? _endDate;
-  ({TripCover cover, String key})? _cover;
+  late DateTime? _startDate = _initialDetails?.startDate;
+  late DateTime? _endDate = _initialDetails?.endDate;
+  late SelectedTripCover? _cover = widget.draft.cover;
   Trip? _createdTrip;
   bool _busy = false;
   bool _pickingCover = false;
-  String? _error;
+  late String? _error = _initialDetails == null ? null : _createError;
   String? _coverError;
 
   @override
@@ -129,7 +142,7 @@ class _CreateTripScreenState extends State<CreateTripScreen> {
       endDate: _endDate!,
       budgetKopecks: parseTripBudget(_budget.text)!,
     );
-    final key = _createKeys.putIfAbsent(details, _uuid.v4);
+    final key = widget.draft.recordAttempt(details, _cover);
 
     setState(() {
       _busy = true;
@@ -142,7 +155,7 @@ class _CreateTripScreenState extends State<CreateTripScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = 'Не удалось создать поездку. Попробуйте ещё раз.';
+          _error = _createError;
         });
       }
       return;
@@ -181,6 +194,7 @@ class _CreateTripScreenState extends State<CreateTripScreen> {
   }
 
   Widget _dateField({required bool start}) => FormField<DateTime>(
+    initialValue: start ? _startDate : _endDate,
     validator: (value) {
       if (value == null) return 'Выберите дату';
       if (!start && _startDate != null && value.isBefore(_startDate!)) {

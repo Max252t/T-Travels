@@ -139,6 +139,68 @@ void main() {
   );
 
   testWidgets(
+    'resumes a lost create after Back and gives a fresh create a new key',
+    (tester) async {
+      final tripsByKey = <String, Map<String, dynamic>>{};
+      final keys = <String>[];
+      final bodies = <String>[];
+      var listReads = 0;
+      await _pumpTrips(
+        tester,
+        MockClient((request) async {
+          expect(request.url.path, _tripsPath);
+          if (request.method == 'GET') {
+            listReads++;
+            return _json(tripsByKey.values.toList());
+          }
+
+          expect(request.method, 'POST');
+          final key = request.headers['idempotency-key']!;
+          keys.add(key);
+          bodies.add(utf8.decode(request.bodyBytes));
+          final trip = tripsByKey.putIfAbsent(
+            key,
+            () => {..._trip(), 'id': 'test-trip-${tripsByKey.length}'},
+          );
+          if (keys.length == 1) throw http.ClientException('response lost');
+          return _json(trip, 201);
+        }),
+      );
+
+      await _fillTrip(tester);
+      await tester.tap(find.text('Создать поездку'));
+      await tester.pumpAndSettle();
+      expect(find.text('Повторить создание'), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(listReads, 2);
+      expect(find.text(_name), findsOneWidget);
+
+      await tester.tap(find.text('Продолжить создание'));
+      await tester.pumpAndSettle();
+      expect(find.text(_name), findsOneWidget);
+      expect(find.text(_destination), findsOneWidget);
+      await tester.tap(find.text('Повторить создание'));
+      await tester.pumpAndSettle();
+      expect(keys, [keys.first, keys.first]);
+      expect(bodies, [bodies.first, bodies.first]);
+      expect(tripsByKey, hasLength(1));
+      expect(find.text('Продолжить создание'), findsNothing);
+      expect(find.text(_name), findsOneWidget);
+
+      await _fillTrip(tester);
+      await tester.tap(find.text('Создать поездку'));
+      await tester.pumpAndSettle();
+      expect(keys, hasLength(3));
+      expect(keys.last, isNot(keys.first));
+      expect(bodies.last, bodies.first);
+      expect(tripsByKey, hasLength(2));
+      expect(find.text(_name), findsNWidgets(2));
+    },
+  );
+
+  testWidgets(
     'retries only the failed cover and loads it through the injected client',
     (tester) async {
       var created = false;
@@ -283,6 +345,55 @@ void main() {
     await tester.ensureVisible(find.text(_name));
     expect(find.text(_name), findsOneWidget);
     expect(find.text('Загрузить ещё'), findsNothing);
+  });
+
+  testWidgets('refresh retries a failed cover request and shows the photo', (
+    tester,
+  ) async {
+    var listReads = 0;
+    var coverReads = 0;
+    await _pumpTrips(
+      tester,
+      MockClient((request) async {
+        switch ((request.method, request.url.path)) {
+          case ('GET', _tripsPath):
+            listReads++;
+            return _json([_trip(hasCover: true)]);
+          case ('GET', '$_tripsPath/$_tripId/image'):
+            if (++coverReads == 1) throw http.ClientException('offline');
+            return MockClient.pngResponse();
+          default:
+            fail('Unexpected request: ${request.method} ${request.url}');
+        }
+      }),
+    );
+    final coverImage = find.byWidgetPredicate(
+      (widget) => widget is Image && widget.image is MemoryImage,
+    );
+    await tester.pumpAndSettle();
+    expect(coverReads, 1);
+    expect(coverImage, findsNothing);
+    expect(find.text(_name), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 350));
+    await tester.pumpAndSettle();
+    expect(listReads, 2);
+    expect(coverReads, 2);
+    expect(coverImage, findsOneWidget);
+    await tester.runAsync(() async {
+      final image = tester.widget<Image>(coverImage);
+      await precacheImage(image.image, tester.element(coverImage));
+    });
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: coverImage,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is RawImage && widget.image != null,
+        ),
+      ),
+      findsOneWidget,
+    );
   });
 }
 

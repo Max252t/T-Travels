@@ -163,13 +163,14 @@ String tripStatus(TripDetails details) {
   return 'В поездке';
 }
 
-String tripBudget(Trip trip) {
-  final kopecks = trip.details.budgetKopecks;
+String tripBudget(Trip trip) =>
+    '${formatTripAmount(trip.details.budgetKopecks)}\u00a0${trip.currency == 'RUB' ? '₽' : trip.currency}';
+
+String formatTripAmount(int kopecks) {
   final rubles = '${kopecks ~/ 100}'.replaceAllMapped(
     RegExp(r'\B(?=(\d{3})+(?!\d))'),
     (_) => '\u00a0',
   );
   final cents = kopecks % 100;
-  final amount = cents == 0 ? rubles : '$rubles,${'$cents'.padLeft(2, '0')}';
-  return '$amount\u00a0${trip.currency == 'RUB' ? '₽' : trip.currency}';
+  return cents == 0 ? rubles : '$rubles,${'$cents'.padLeft(2, '0')}';
 }

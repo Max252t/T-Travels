@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../features/auth/application/auth_session.dart';
 import '../features/auth/presentation/auth_error_message.dart';
 import '../features/auth/presentation/auth_form_widgets.dart';
 import '../features/auth/presentation/registration_screen.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
+import '../features/trips/data/http_trips_repository.dart';
+import '../features/trips/presentation/trips_screen.dart';
 import 'api_scope.dart';
 import 'app_theme.dart';
 
@@ -21,6 +24,8 @@ class TravelApp extends StatelessWidget {
       title: 'Т-Путешествия',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('ru')],
       home: _SessionGate(session: session),
     ),
   );
@@ -39,12 +44,14 @@ class _SessionGateState extends State<_SessionGate> {
   bool _registering = false;
   String _email = '';
   String? _notice;
+  late SessionPhase _phase;
 
   AuthSession get _session => widget.session;
 
   @override
   void initState() {
     super.initState();
+    _phase = _session.phase;
     _session.addListener(_sessionChanged);
   }
 
@@ -55,9 +62,14 @@ class _SessionGateState extends State<_SessionGate> {
   }
 
   void _sessionChanged() {
+    final phase = _session.phase;
+    if (_phase == SessionPhase.signedIn && phase != SessionPhase.signedIn) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
     setState(() {
-      if (_session.phase == SessionPhase.loadingProfile ||
-          _session.phase == SessionPhase.signingOut) {
+      _phase = phase;
+      if (phase == SessionPhase.loadingProfile ||
+          phase == SessionPhase.signingOut) {
         _registering = false;
         _email = '';
         _notice = null;
@@ -81,8 +93,17 @@ class _SessionGateState extends State<_SessionGate> {
         '${authErrorMessage(failure.cause)}';
   });
 
+  Widget _tripsHome(BuildContext context) {
+    final api = ApiScope.of(context);
+    return TripsScreen(
+      key: ValueKey(_session.user!.id),
+      repository: HttpTripsRepository(api.client, api.baseUri),
+      onSignOut: _session.signOut,
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => switch (_session.phase) {
+  Widget build(BuildContext context) => switch (_phase) {
     SessionPhase.signedOut when _registering => RegistrationScreen(
       session: _session,
       initialEmail: _email,
@@ -95,10 +116,7 @@ class _SessionGateState extends State<_SessionGate> {
       notice: _notice,
       onRegister: _openRegistration,
     ),
-    SessionPhase.signedIn => _SessionPage(
-      message: _session.user!.name,
-      action: AuthButton(label: 'Выйти', onPressed: _session.signOut),
-    ),
+    SessionPhase.signedIn => _tripsHome(context),
     SessionPhase.unavailable => _SessionPage(
       message: authErrorMessage(_session.failure!),
       action: AuthButton(label: 'Повторить', onPressed: _session.retryProfile),
