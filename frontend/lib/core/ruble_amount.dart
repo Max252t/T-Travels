@@ -1,16 +1,16 @@
 const maxRubleAmountKopecks = 1000000000000;
 
-int? parseRubleAmount(String input) {
+int? parseRubleAmount(String input, {int maxKopecks = maxRubleAmountKopecks}) {
   final amount = input.trim().replaceAll(RegExp('[ \\u00a0\\u202f]'), '');
   final match = RegExp(r'^(\d+)(?:[,.](\d{1,2}))?$').firstMatch(amount);
   if (match == null) return null;
 
   final rubles = int.tryParse(match[1]!);
-  if (rubles == null || rubles > maxRubleAmountKopecks ~/ 100) return null;
+  if (rubles == null || rubles > maxKopecks ~/ 100) return null;
 
   final kopecks = int.parse((match[2] ?? '').padRight(2, '0'));
   final total = rubles * 100 + kopecks;
-  return total <= maxRubleAmountKopecks ? total : null;
+  return total <= maxKopecks ? total : null;
 }
 
 String formatRubleAmount(int kopecks) {

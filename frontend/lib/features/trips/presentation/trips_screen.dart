@@ -13,11 +13,13 @@ class TripsScreen extends StatefulWidget {
   const TripsScreen({
     super.key,
     required this.repository,
+    this.currentUserId,
     this.onSignOut,
     this.imagePicker,
   });
 
   final TripsRepository repository;
+  final String? currentUserId;
   final VoidCallback? onSignOut;
   final ImagePicker? imagePicker;
 
@@ -133,8 +135,11 @@ class _TripsScreenState extends State<TripsScreen> {
 
   void _openTrip(Trip trip) => Navigator.of(context).push<void>(
     MaterialPageRoute(
-      builder: (_) =>
-          TripDetailsScreen(repository: widget.repository, tripId: trip.id),
+      builder: (_) => TripDetailsScreen(
+        repository: widget.repository,
+        tripId: trip.id,
+        currentUserId: widget.currentUserId,
+      ),
     ),
   );
 
