@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../app/api_scope.dart';
 import '../../../app/app_theme.dart';
+import '../../notifications/data/http_notifications_repository.dart';
+import '../../notifications/presentation/notifications_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trip_creation_draft.dart';
 import '../domain/trips_repository.dart';
@@ -16,12 +19,14 @@ class TripsScreen extends StatefulWidget {
     this.currentUserId,
     this.onSignOut,
     this.imagePicker,
+    this.knownUserNames = const {},
   });
 
   final TripsRepository repository;
   final String? currentUserId;
   final VoidCallback? onSignOut;
   final ImagePicker? imagePicker;
+  final Map<String, String> knownUserNames;
 
   @override
   State<TripsScreen> createState() => _TripsScreenState();
@@ -32,6 +37,7 @@ class _TripsScreenState extends State<TripsScreen> {
 
   List<Trip> _trips = [];
   TripCreationDraft _draft = TripCreationDraft();
+  HttpNotificationsRepository? _notifications;
   int _nextOffset = 0;
   int _generation = 0;
   int _coverRevision = 0;
@@ -133,6 +139,23 @@ class _TripsScreenState extends State<TripsScreen> {
     await _loadFirstPage();
   }
 
+  void _openNotifications() {
+    final api = ApiScope.of(context);
+    final repository = _notifications ??= HttpNotificationsRepository(
+      api.client,
+      api.baseUri,
+    );
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => NotificationsScreen(
+          repository: repository,
+          tripNames: {for (final trip in _trips) trip.id: trip.details.name},
+          userNames: widget.knownUserNames,
+        ),
+      ),
+    );
+  }
+
   void _openTrip(Trip trip) => Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (_) => TripDetailsScreen(
@@ -154,6 +177,11 @@ class _TripsScreenState extends State<TripsScreen> {
         scrolledUnderElevation: 0,
         title: Text('Мои поездки', style: style?.copyWith(fontSize: 27)),
         actions: [
+          IconButton(
+            tooltip: 'Уведомления',
+            onPressed: _openNotifications,
+            icon: const Icon(Icons.notifications_outlined),
+          ),
           if (widget.onSignOut case final signOut?)
             IconButton(
               tooltip: 'Выйти из аккаунта',
