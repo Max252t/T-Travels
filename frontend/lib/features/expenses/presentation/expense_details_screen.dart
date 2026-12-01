@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/app_theme.dart';
 import '../../../core/ruble_amount.dart';
+import '../../receipts/presentation/receipt_screen.dart';
 import '../../trips/presentation/trip_widgets.dart';
 import '../application/expense_edit_session.dart';
 import '../domain/expense.dart';
@@ -83,6 +84,27 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
   void _returnAfterRemoval() {
     widget.onExpenseDeleted();
     Navigator.of(context).pop();
+  }
+
+  void _openReceipt(ExpenseEditSession session, Expense expense, bool canEdit) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ReceiptScreen(
+          tripId: expense.tripId,
+          expenseId: expense.id,
+          initialReceipt: expense.receipt,
+          canEdit: canEdit,
+          expenseTitle: expense.details.title,
+          expenseDate: expense.details.date,
+          onChanged: (receipt) {
+            if (!mounted) return;
+            final updated = session.updateReceipt(receipt);
+            setState(() {});
+            widget.onExpenseChanged(updated);
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _openDispute() async {
@@ -232,6 +254,8 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
     final latest = deleteConflict ? conflict.latest : null;
     final canManage = _canEdit(expense);
     final busy = _deleting || session.pendingDelete || deleteConflict;
+    final canEditReceipt =
+        canManage && !busy && !session.canRetry && conflict == null;
     return PopScope(
       canPop: !_deleting,
       child: Scaffold(
@@ -300,6 +324,38 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
                           Text(description),
                         ],
                       ),
+                    ),
+                  if (expense.receipt case final receipt?)
+                    TripSurface(
+                      onTap: _deleting
+                          ? null
+                          : () =>
+                                _openReceipt(session, expense, canEditReceipt),
+                      child: ListTile(
+                        leading: const DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0xFFECEEF0),
+                            borderRadius: BorderRadius.all(Radius.circular(12)),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.all(10),
+                            child: Icon(Icons.receipt_long_outlined, size: 20),
+                          ),
+                        ),
+                        title: Text('Фото чека', style: text.labelLarge),
+                        subtitle: Text(
+                          'Чек от ${MaterialLocalizations.of(context).formatShortMonthDay(receipt.updatedAt.toLocal())}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                      ),
+                    )
+                  else if (canManage)
+                    FilledButton(
+                      style: secondaryButtonStyle,
+                      onPressed: canEditReceipt
+                          ? () => _openReceipt(session, expense, true)
+                          : null,
+                      child: const Text('Добавить чек'),
                     ),
                   if (_deleteError case final error?)
                     Semantics(

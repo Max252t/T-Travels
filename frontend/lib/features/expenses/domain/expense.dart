@@ -1,4 +1,7 @@
 import '../../disputes/domain/expense_dispute.dart';
+import '../../receipts/domain/expense_receipt.dart';
+
+export '../../receipts/domain/expense_receipt.dart' show ExpenseReceipt;
 
 typedef ExpenseDetails = ({
   String title,
@@ -10,11 +13,6 @@ typedef ExpenseDetails = ({
 
 typedef ExpenseMember = ({String id, String name});
 typedef ExpenseShare = ({String memberId, int amountKopecks, int? basisPoints});
-typedef ExpenseReceipt = ({
-  String contentType,
-  int sizeBytes,
-  DateTime updatedAt,
-});
 
 class Expense {
   const Expense({
@@ -43,6 +41,19 @@ class Expense {
 
   bool canManage({required String userId, required bool isOrganizer}) =>
       isOrganizer || createdBy == userId;
+
+  Expense withReceipt(ExpenseReceipt? receipt) => Expense(
+    id: id,
+    tripId: tripId,
+    createdBy: createdBy,
+    version: version,
+    details: details,
+    splitType: splitType,
+    shares: shares,
+    description: description,
+    receipt: receipt,
+    dispute: dispute,
+  );
 
   ExpenseInput toInput() => ExpenseInput(details, splitType, {
     for (final share in shares)
