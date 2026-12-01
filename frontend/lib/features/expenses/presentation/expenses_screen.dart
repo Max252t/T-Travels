@@ -13,6 +13,7 @@ import '../domain/expense_draft.dart';
 import '../domain/expenses_repository.dart';
 import 'create_expense_screen.dart';
 import 'expense_categories.dart';
+import 'expense_details_screen.dart';
 
 class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({
@@ -23,6 +24,8 @@ class ExpensesScreen extends StatefulWidget {
     this.currentUserId,
     this.appBar,
     this.drafts,
+    this.currentUserId,
+    this.isOrganizer = false,
   });
 
   final ExpensesRepository repository;
@@ -31,6 +34,8 @@ class ExpensesScreen extends StatefulWidget {
   final String? currentUserId;
   final PreferredSizeWidget? appBar;
   final ExpenseDraftStore? drafts;
+  final String? currentUserId;
+  final bool isOrganizer;
 
   @override
   State<ExpensesScreen> createState() => _ExpensesScreenState();
@@ -147,8 +152,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     final draft = (startOver ? null : _drafts.pending) ?? ExpenseDraft();
     final expense = await Navigator.of(context).push<Expense>(
       MaterialPageRoute(
-        builder: (_) =>
-            CreateExpenseScreen(repository: widget.repository, draft: draft),
+        builder: (_) => ExpenseFormScreen.create(
+          repository: widget.repository,
+          draft: draft,
+        ),
       ),
     );
     if (!mounted) return;
@@ -185,6 +192,32 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       ),
     );
     if (mounted) await _reload();
+  }
+
+  void _openDetails(Expense expense) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ExpenseDetailsScreen(
+          repository: widget.repository,
+          expenseId: expense.id,
+          memberNames: _memberNames,
+          currentUserId: widget.currentUserId,
+          isOrganizer: widget.isOrganizer,
+          onExpenseChanged: _expenseChanged,
+        ),
+      ),
+    );
+  }
+
+  void _expenseChanged(Expense expense) {
+    if (!mounted) return;
+    setState(() {
+      _expenses = [
+        for (final item in _expenses)
+          if (item.id == expense.id) expense else item,
+      ];
+    });
+    unawaited(_reload());
   }
 
   @override
@@ -236,7 +269,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         key: ValueKey(expense.id),
         expense: expense,
         memberNames: _memberNames,
-        onTap: userId == null ? null : () => _openDispute(expense.id, userId),
+        onTap: () => _openDetails(expense),
       );
     },
   );
@@ -282,12 +315,12 @@ class _ExpenseCard extends StatelessWidget {
     super.key,
     required this.expense,
     required this.memberNames,
-    this.onTap,
+    required this.onTap,
   });
 
   final Expense expense;
   final Map<String, String> memberNames;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
 
   String _memberName(String id) => memberNames[id] ?? 'Участник';
   String _amount(int kopecks) => '${formatRubleAmount(kopecks)}\u00a0₽';

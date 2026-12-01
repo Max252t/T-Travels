@@ -15,6 +15,7 @@ class ExpenseEditSession {
 
   Expense? get expense => _expense;
   ExpenseEditConflict? get conflict => _conflict;
+  ExpenseInput? get pendingEdit => _pending?.input;
   bool get canRetry => _pending != null && !_busy;
 
   Future<void> save(ExpenseInput input) => _start(input);
