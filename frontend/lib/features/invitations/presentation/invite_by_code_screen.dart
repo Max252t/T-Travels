@@ -6,6 +6,7 @@ import '../../trips/presentation/trip_widgets.dart';
 import '../data/invitations_repository.dart';
 import '../domain/trip_invitation.dart';
 import 'invitation_error_message.dart';
+import 'invitation_qr_code.dart';
 
 class InviteByCodeScreen extends StatefulWidget {
   const InviteByCodeScreen({
@@ -41,7 +42,7 @@ class _InviteByCodeScreenState extends State<InviteByCodeScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: const Color(0xFFF6F7F8),
-    appBar: const TripAppBar('Код приглашения'),
+    appBar: const TripAppBar('Пригласить'),
     body: SafeArea(
       top: false,
       child: FutureBuilder<TripInvitation>(
@@ -107,6 +108,11 @@ class _InviteByCodeScreenState extends State<InviteByCodeScreen> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: InvitationQrCode(code: invitation.code, size: 148),
               ),
               if (_copyStatus case final message?)
                 Padding(

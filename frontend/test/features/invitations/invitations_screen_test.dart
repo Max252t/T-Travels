@@ -6,10 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:t_travels/app/main_tab.dart';
 import 'package:t_travels/app/travel_app.dart';
+import 'package:t_travels/features/invitations/presentation/invitation_qr_code.dart';
 
 import '../../auth_test_support.dart';
+import 'invitation_test_camera.dart';
 
 const _trips = '/api/v1/trips';
 const _tripId = '68bed285-c329-4da0-b4a9-6c5990018ac9';
@@ -27,6 +30,102 @@ const _otherCode = 'BCDEFGHIJKLMNOPQRSTUVWXYZ2';
 final _uuid = RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$');
 
 void main() {
+  testWidgets(
+    'A second account scans the copied invitation and confirms join',
+    (tester) async {
+      final camera = InvitationTestCamera();
+      String? copied;
+      _mockClipboard((call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      await _openApp(
+        tester,
+        (request) async => switch ((request.method, request.url.path)) {
+          ('GET', _trips) => jsonResponse(200, [_trip(role: 'owner')]),
+          ('GET', _tripPath) => jsonResponse(200, _trip(role: 'owner')),
+          ('GET', '/api/v1/notifications') => jsonResponse(200, []),
+          ('POST', _invite) => jsonResponse(201, {
+            'id': 'e2155c4b-5201-4640-ad66-86902bc8bdab',
+            'code': _code,
+            'expires_at': '2027-01-19T15:00:00Z',
+          }),
+          _ => fail('Unexpected organizer request ${request.url}'),
+        },
+      );
+      await _tap(tester, find.text(_name));
+      await _tap(tester, find.text('Пригласить по коду'));
+      final qr = tester.widget<InvitationQrCode>(find.byType(InvitationQrCode));
+      await _tap(tester, find.text('Скопировать код'));
+      expect(qr.code, copied);
+      expect(copied, _code);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final submitted = <String>[];
+      await _openApp(tester, (request) async {
+        switch ((request.method, request.url.path)) {
+          case ('GET', _trips):
+            return jsonResponse(200, [if (submitted.isNotEmpty) _trip()]);
+          case ('GET', '/api/v1/notifications'):
+            return jsonResponse(200, []);
+          case ('POST', _join):
+            _operationKey(request);
+            final body = jsonDecode(utf8.decode(request.bodyBytes)) as Map;
+            submitted.add(body['code'] as String);
+            return jsonResponse(200, _trip());
+          default:
+            fail('Unexpected participant request ${request.url}');
+        }
+      }, participant: true);
+      expect(find.text('Анна'), findsOneWidget);
+      await _tap(tester, find.text('Вступить по коду'));
+      await _tap(tester, find.text('Сканировать QR-код'));
+      await _tap(tester, find.text('Что можно сканировать?'));
+      expect(find.text('QR-код приглашения в поездку'), findsOneWidget);
+      await _tap(tester, find.text('Понятно'));
+      camera.detect(const [
+        Barcode(format: BarcodeFormat.qrCode, rawValue: 'INVALID'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Это не QR-код приглашения'), findsOneWidget);
+      expect(submitted, isEmpty);
+
+      camera.detect([Barcode(format: BarcodeFormat.qrCode, rawValue: qr.code)]);
+      await tester.pumpAndSettle();
+      expect(find.text('QR-сканер'), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        copied,
+      );
+      expect(submitted, isEmpty);
+      await _tap(tester, find.widgetWithText(FilledButton, 'Вступить'));
+      expect(submitted, [copied]);
+      expect(find.text(_name), findsOneWidget);
+    },
+  );
+
+  testWidgets('Camera permission denial allows manual entry', (tester) async {
+    InvitationTestCamera(error: MobileScannerErrorCode.permissionDenied);
+    await _openApp(
+      tester,
+      (request) async => switch (request.url.path) {
+        _trips || '/api/v1/notifications' => jsonResponse(200, []),
+        _ => fail('Unexpected request ${request.url}'),
+      },
+      participant: true,
+    );
+    await _tap(tester, find.text('Вступить по коду'));
+    await tester.enterText(find.byType(TextField), _otherCode);
+    await _tap(tester, find.text('Сканировать QR-код'));
+    expect(find.textContaining('Нет доступа к камере'), findsOneWidget);
+    await _tap(tester, find.text('Ввести код'));
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, _otherCode);
+    expect(field.focusNode!.hasFocus, isTrue);
+  });
+
   testWidgets('Organizer recovers the same code and copies it twice', (
     tester,
   ) async {
@@ -362,6 +461,14 @@ Future<void> _openApp(
     expect(request.headers['authorization'], 'Bearer ${tokens.accessToken}');
     if (request.url.path == '/api/v1/users/me') {
       return jsonResponse(200, participant ? _participant : testUser);
+    }
+    if (request.method == 'GET' && request.url.path == '$_tripPath/budget') {
+      return jsonResponse(200, {
+        'budget': 123456,
+        'spent': 0,
+        'remaining': 123456,
+        'currency': 'RUB',
+      });
     }
     return handle(request);
   });
