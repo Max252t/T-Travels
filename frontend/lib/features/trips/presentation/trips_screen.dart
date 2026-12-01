@@ -21,6 +21,7 @@ class TripsScreen extends StatefulWidget {
     this.catalog,
     this.onNotifications,
     this.onOpenTrip,
+    this.onJoinByCode,
     this.knownUserNames = const {},
   });
 
@@ -31,6 +32,7 @@ class TripsScreen extends StatefulWidget {
   final TripCatalog? catalog;
   final VoidCallback? onNotifications;
   final ValueChanged<Trip>? onOpenTrip;
+  final VoidCallback? onJoinByCode;
   final Map<String, String> knownUserNames;
 
   @override
@@ -168,7 +170,12 @@ class _TripsScreenState extends State<TripsScreen> {
             'Пока нет поездок',
             style: text.headlineSmall?.copyWith(fontSize: 21),
           ),
-          Text('Создайте свою первую поездку.', style: text.bodySmall),
+          Text(
+            widget.onJoinByCode == null
+                ? 'Создайте свою первую поездку.'
+                : 'Создайте поездку или присоединитесь по коду приглашения.',
+            style: text.bodySmall,
+          ),
           _createActions(compact: true),
         ],
       ),
@@ -223,6 +230,12 @@ class _TripsScreenState extends State<TripsScreen> {
             style: secondaryButtonStyle,
             onPressed: () => _openCreate(startOver: true),
             child: const Text('Начать заново'),
+          ),
+        if (widget.onJoinByCode case final onJoinByCode?)
+          FilledButton(
+            style: secondaryButtonStyle,
+            onPressed: onJoinByCode,
+            child: const Text('Вступить по коду'),
           ),
       ],
     );
