@@ -6,6 +6,7 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/flutter-ci.yml'
+      - '.github/gradle/maven-central-mirror.gradle'
 
 permissions:
   contents: read
@@ -30,6 +31,11 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+      - name: Configure Maven Central mirror
+        run: |
+          gradle_init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$gradle_init_dir"
+          cp "$GITHUB_WORKSPACE/.github/gradle/maven-central-mirror.gradle" "$gradle_init_dir/"
       - run: flutter build apk --debug --no-pub
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
