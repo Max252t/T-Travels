@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:t_travels/app/app_theme.dart';
 import 'package:t_travels/app/main_tab.dart';
 import 'package:t_travels/app/travel_app.dart';
+import 'package:t_travels/features/auth/application/auth_session.dart';
 import 'package:t_travels/features/expenses/data/http_expenses_repository.dart';
 import 'package:t_travels/features/expenses/domain/expense.dart';
 import 'package:t_travels/features/expenses/domain/expense_draft.dart';
@@ -45,6 +48,150 @@ const _members = [
 ];
 
 void main() {
+  testWidgets('author manages a receipt from the trip expense details', (
+    tester,
+  ) async {
+    const receiptPath = '$_expensePath/receipt';
+    _setPhoneSize(tester);
+    final temp = Directory.systemTemp.createTempSync('receipt_navigation_');
+    final photo = File('${temp.path}/receipt.png')
+      ..writeAsBytesSync(_receiptPng);
+    addTearDown(() {
+      photo.deleteSync();
+      temp.deleteSync();
+    });
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      expect(call.method, 'pickImage');
+      return photo.path;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    final trip = {..._trip, 'role': 'member'};
+    final mutations = <(String, String)>[];
+    Map<String, Object?>? receipt;
+    Map<String, Object?> expense() => {..._expense(), 'receipt': ?receipt};
+    final session = testSession(store: MemoryTokenStore(initialTokens), (
+      request,
+    ) async {
+      expect(
+        request.headers['authorization'],
+        'Bearer ${initialTokens.accessToken}',
+      );
+      switch ((request.method, request.url.path)) {
+        case ('GET', '/api/v1/users/me'):
+          return jsonResponse(200, {...testUser, 'id': _anna});
+        case ('GET', '/api/v1/trips'):
+          return jsonResponse(200, [trip]);
+        case ('GET', _tripPath):
+          return jsonResponse(200, trip);
+        case ('GET', _membersPath):
+          return _snapshot(_members);
+        case ('GET', _expensesPath):
+          return _snapshot([expense()]);
+        case ('GET', _expensePath):
+          return jsonResponse(200, expense());
+        case ('GET', receiptPath):
+          expect(receipt, isNotNull);
+          return http.Response.bytes(_receiptPng, 200);
+        case ('POST', receiptPath):
+          mutations.add(('POST', request.headers['idempotency-key']!));
+          receipt = _receiptMetadata(mutations.length == 1 ? 10 : 11);
+          return jsonResponse(201, receipt!);
+        case ('DELETE', receiptPath):
+          mutations.add(('DELETE', request.headers['idempotency-key']!));
+          receipt = null;
+          return noContent();
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    });
+    addTearDown(session.dispose);
+    await session.restore();
+    await _openTripExpense(tester, session);
+    expect(find.text('Добавить чек'), findsOneWidget);
+    expect(find.text('Оспорить расход'), findsOneWidget);
+
+    await _tapText(tester, 'Добавить чек');
+    await _saveReceiptPhoto(tester);
+    expect(find.text('Фото чека добавлено'), findsOneWidget);
+    await tester.tap(find.byTooltip('Назад'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Чек от 10'), findsOneWidget);
+    expect(find.text('Добавить чек'), findsNothing);
+
+    await _tapText(tester, 'Фото чека');
+    expect(find.text('Чек'), findsOneWidget);
+    await tester.tap(find.byTooltip('Действия с чеком'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Заменить фото');
+    await _saveReceiptPhoto(tester);
+    expect(find.text('Чек'), findsOneWidget);
+    await tester.tap(find.byTooltip('Назад'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Чек от 11'), findsOneWidget);
+
+    await _tapText(tester, 'Фото чека');
+    await tester.tap(find.byTooltip('Действия с чеком'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Удалить фото');
+    await _tapText(tester, 'Удалить');
+    await tester.tap(find.byTooltip('Назад'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить чек'), findsOneWidget);
+    expect(find.text('Фото чека'), findsNothing);
+    expect(mutations.map((request) => request.$1), ['POST', 'POST', 'DELETE']);
+    expect(mutations.map((request) => request.$2).toSet(), hasLength(3));
+  });
+
+  for (final (label, role, canEdit) in [
+    ('organizer who did not create the expense', 'owner', true),
+    ('participant who did not create the expense', 'member', false),
+  ]) {
+    testWidgets('$label can view the receipt with the correct actions', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final trip = {..._trip, 'role': role};
+      final expense = {..._expense(), 'receipt': _receiptMetadata(10)};
+      var receiptReads = 0;
+      final session = testSession(store: MemoryTokenStore(initialTokens), (
+        request,
+      ) async {
+        expect(request.method, 'GET');
+        return switch (request.url.path) {
+          '/api/v1/users/me' => jsonResponse(200, {...testUser, 'id': _ira}),
+          '/api/v1/trips' => jsonResponse(200, [trip]),
+          _tripPath => jsonResponse(200, trip),
+          _membersPath => _snapshot(_members),
+          _expensesPath => _snapshot([expense]),
+          _expensePath => jsonResponse(200, expense),
+          '$_expensePath/receipt' => http.Response.bytes(
+            _receiptPng,
+            200,
+            headers: {'x-test-receipt-read': '${++receiptReads}'},
+          ),
+          _ => fail('Unexpected request: ${request.method} ${request.url}'),
+        };
+      });
+      addTearDown(session.dispose);
+      await session.restore();
+      await _openTripExpense(tester, session);
+
+      await _tapText(tester, 'Фото чека');
+      expect(find.text('Чек'), findsOneWidget);
+      expect(receiptReads, 1);
+      final menu = find.byTooltip('Действия с чеком');
+      expect(menu, canEdit ? findsOneWidget : findsNothing);
+      if (canEdit) {
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        expect(find.text('Заменить фото'), findsOneWidget);
+        expect(find.text('Удалить фото'), findsOneWidget);
+      }
+    });
+  }
   testWidgets('opens current expense details from the authorized trip list', (
     tester,
   ) async {
@@ -897,6 +1044,45 @@ void main() {
     expect(find.text(_title), findsOneWidget);
     expect(find.text('Загрузить ещё'), findsNothing);
   });
+}
+
+final _receiptPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGP4f1dX'
+  'QECAAYUCAFDfBqyNZs1rAAAAAElFTkSuQmCC',
+);
+
+Map<String, Object?> _receiptMetadata(int day) => {
+  'content_type': 'image/png',
+  'size_bytes': _receiptPng.length,
+  'updated_at': '2027-03-${day}T12:00:00Z',
+};
+
+Future<void> _openTripExpense(WidgetTester tester, AuthSession session) async {
+  await tester.pumpWidget(TravelApp(session: session));
+  await tester.pumpAndSettle();
+  await _tapText(tester, _trip['name'] as String);
+  await _tapText(tester, 'Расходы');
+  await _tapText(tester, _title);
+}
+
+Future<void> _tapText(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _saveReceiptPhoto(WidgetTester tester) async {
+  final save = find.text('Сохранить фото');
+  await tester.runAsync(() async {
+    await tester.tap(find.text('Прикрепить фото'));
+    for (var attempt = 0; attempt < 100 && save.evaluate().isEmpty; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await tester.pump();
+    }
+  });
+  expect(save, findsOneWidget);
+  await tester.ensureVisible(save);
+  await tester.tap(save);
+  await tester.pumpAndSettle();
 }
 
 Finder _share(String member, String amount) => find.descendant(

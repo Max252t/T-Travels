@@ -21,6 +21,12 @@ class ExpenseEditSession {
   bool get awaitingRefresh => _awaitingRefresh;
   bool get canRetry => (_pending != null || _awaitingRefresh) && !_busy;
 
+  Expense updateReceipt(ExpenseReceipt? receipt) {
+    final expense = _expense!.withReceipt(receipt);
+    _expense = expense;
+    return expense;
+  }
+
   Future<void> refresh() async {
     final expense = _expense;
     if (_busy || expense == null) {
