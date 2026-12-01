@@ -62,6 +62,18 @@ class HttpTripMembersRepository implements TripMembersRepository {
   }
 
   @override
+  Future<Map<String, int>> listBalances() async {
+    final response = await _send(http.Request('GET', _tripUri(['balances'])));
+    _expectStatus(response, 200);
+    final items = (_decode(response) as List<Object?>)
+        .cast<Map<String, dynamic>>();
+    return {
+      for (final item in items)
+        item['user_id'] as String: item['balance'] as int,
+    };
+  }
+
+  @override
   Future<Uint8List?> getAvatar(TripMember member) async {
     final path = member.avatarPath;
     if (path == null || path.isEmpty) return null;
