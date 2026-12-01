@@ -152,7 +152,7 @@ class _InvitationQrScanScreenState extends State<InvitationQrScanScreen>
                   300.0,
                   math.min(
                     constraints.maxWidth * 0.78,
-                    constraints.maxHeight * 0.86,
+                    constraints.maxHeight * 0.72,
                   ),
                 );
                 final window = Rect.fromCenter(
@@ -189,29 +189,39 @@ class _InvitationQrScanScreenState extends State<InvitationQrScanScreen>
                     IgnorePointer(
                       child: CustomPaint(painter: _ScanGuide(window)),
                     ),
+                    Positioned(
+                      top: math.min(
+                        window.bottom + 16,
+                        constraints.maxHeight * 0.88,
+                      ),
+                      left: 36,
+                      right: 36,
+                      child: ValueListenableBuilder<MobileScannerState>(
+                        valueListenable: _camera,
+                        builder: (context, state, _) {
+                          if (state.error != null)
+                            return const SizedBox.shrink();
+                          return Semantics(
+                            liveRegion: _invalid,
+                            child: Text(
+                              _invalid
+                                  ? 'Это не QR-код приглашения. Попробуйте другой.'
+                                  : 'Наведите камеру на QR-код приглашения',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: _invalid
+                                    ? const Color(0xFFFFDD2D)
+                                    : _light,
+                                shadows: const [Shadow(blurRadius: 5)],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   ],
                 );
               },
-            ),
-          ),
-          ValueListenableBuilder<MobileScannerState>(
-            valueListenable: _camera,
-            builder: (context, state, _) => Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: Semantics(
-                liveRegion: _invalid,
-                child: Text(
-                  state.error != null
-                      ? ''
-                      : _invalid
-                      ? 'Это не QR-код приглашения. Попробуйте другой.'
-                      : 'Наведите камеру на QR-код приглашения',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: _invalid ? const Color(0xFFFFDD2D) : _muted,
-                  ),
-                ),
-              ),
             ),
           ),
           Padding(
@@ -253,7 +263,12 @@ class _InvitationQrScanScreenState extends State<InvitationQrScanScreen>
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              (MediaQuery.sizeOf(context).height * 0.11).clamp(20, 94),
+              16,
+              20,
+            ),
             child: FilledButton(
               style: _darkButtonStyle.copyWith(
                 minimumSize: const WidgetStatePropertyAll(Size(258, 50)),
