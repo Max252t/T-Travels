@@ -13,11 +13,13 @@ class ExpenseDisputeScreen extends StatefulWidget {
     required this.repository,
     required this.memberNames,
     required this.currentUserId,
+    this.backLabel = 'К деталям расхода',
   });
 
   final DisputesRepository repository;
   final Map<String, String> memberNames;
   final String currentUserId;
+  final String backLabel;
 
   @override
   State<ExpenseDisputeScreen> createState() => _ExpenseDisputeScreenState();
@@ -328,7 +330,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
       FilledButton(
         style: secondaryButtonStyle,
         onPressed: _sending ? null : () => Navigator.of(context).pop(),
-        child: const Text('К деталям расхода'),
+        child: Text(widget.backLabel),
       ),
     ];
   }

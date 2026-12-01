@@ -227,7 +227,9 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
       MainTab.expenses => ExpensesScreen(
         key: key,
         repository: HttpExpensesRepository(api.client, api.baseUri, trip.id),
+        tripId: trip.id,
         tripName: trip.details.name,
+        currentUserId: widget.user.id,
         appBar: header,
         drafts: _draftsFor(trip.id).expenses,
       ),

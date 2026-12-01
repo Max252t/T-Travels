@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../app/api_scope.dart';
 import '../../../app/app_theme.dart';
 import '../../../core/ruble_amount.dart';
+import '../../disputes/data/http_disputes_repository.dart';
+import '../../disputes/presentation/expense_dispute_screen.dart';
 import '../../trips/presentation/trip_widgets.dart';
 import '../domain/expense.dart';
 import '../domain/expense_draft.dart';
@@ -15,13 +18,17 @@ class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({
     super.key,
     required this.repository,
+    required this.tripId,
     required this.tripName,
+    this.currentUserId,
     this.appBar,
     this.drafts,
   });
 
   final ExpensesRepository repository;
+  final String tripId;
   final String tripName;
+  final String? currentUserId;
   final PreferredSizeWidget? appBar;
   final ExpenseDraftStore? drafts;
 
@@ -160,6 +167,26 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     if (expense != null || draft.lastInput != null) await _reload();
   }
 
+  Future<void> _openDispute(String expenseId, String userId) async {
+    final api = ApiScope.of(context);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ExpenseDisputeScreen(
+          repository: HttpDisputesRepository(
+            api.client,
+            api.baseUri,
+            tripId: widget.tripId,
+            expenseId: expenseId,
+          ),
+          memberNames: _memberNames,
+          currentUserId: userId,
+          backLabel: 'К расходам',
+        ),
+      ),
+    );
+    if (mounted) await _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final resume = _drafts.pending != null;
@@ -204,10 +231,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     itemBuilder: (context, index) {
       if (index == _expenses.length) return _buildListStatus();
       final expense = _expenses[index];
+      final userId = widget.currentUserId;
       return _ExpenseCard(
         key: ValueKey(expense.id),
         expense: expense,
         memberNames: _memberNames,
+        onTap: userId == null ? null : () => _openDispute(expense.id, userId),
       );
     },
   );
@@ -253,10 +282,12 @@ class _ExpenseCard extends StatelessWidget {
     super.key,
     required this.expense,
     required this.memberNames,
+    this.onTap,
   });
 
   final Expense expense;
   final Map<String, String> memberNames;
+  final VoidCallback? onTap;
 
   String _memberName(String id) => memberNames[id] ?? 'Участник';
   String _amount(int kopecks) => '${formatRubleAmount(kopecks)}\u00a0₽';
@@ -270,6 +301,7 @@ class _ExpenseCard extends StatelessWidget {
     final category = expenseCategories[details.category] ?? details.category;
     return TripSurface(
       padding: const EdgeInsets.all(16),
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 6,
