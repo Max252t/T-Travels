@@ -32,6 +32,8 @@ class ExpenseFormScreen extends StatefulWidget {
 
 class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   static const _saveFailure = 'Не удалось подтвердить сохранение расхода.';
+  static const _reloadFailure =
+      'Правка сохранена. Не удалось загрузить актуальный расход.';
 
   final _form = GlobalKey<FormState>();
   late final _initial =
@@ -66,13 +68,16 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _initial?.details.date ?? DateUtils.dateOnly(DateTime.now());
   late String? _payerId = _initial?.details.payerId;
   late String? _category = _initial?.details.category;
-  late String? _saveError = widget.draft?.lastInput != null || _retryEdit
+  late String? _saveError = _retryRead
+      ? _reloadFailure
+      : widget.draft?.lastInput != null || _retryEdit
       ? _saveFailure
       : null;
   late Future<List<ExpenseMember>> _members = widget.repository.listMembers();
   bool _saving = false;
   bool get _editing => widget.edit != null;
   bool get _retryEdit => widget.edit?.canRetry ?? false;
+  bool get _retryRead => widget.edit?.awaitingRefresh ?? false;
   bool get _readOnly => _saving || _retryEdit;
 
   @override
@@ -185,9 +190,17 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         Navigator.of(context).pop(widget.edit!.expense);
       }
     } on ExpenseRequestFailure catch (failure) {
-      if (mounted) setState(() => _saveError = failure.message ?? _saveFailure);
+      if (mounted) {
+        setState(() {
+          _saveError = _retryRead
+              ? _reloadFailure
+              : failure.message ?? _saveFailure;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() => _saveError = _saveFailure);
+      if (mounted) {
+        setState(() => _saveError = _retryRead ? _reloadFailure : _saveFailure);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -426,6 +439,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 child: Text(
                   _saving
                       ? 'Сохраняем…'
+                      : _retryRead
+                      ? 'Повторить загрузку'
                       : _retryEdit || (!_editing && _saveError != null)
                       ? 'Повторить сохранение'
                       : _editing

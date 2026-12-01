@@ -12,12 +12,14 @@ class ExpenseEditSession {
   _ExpenseMutation? _pending;
   ExpenseEditConflict? _conflict;
   bool _busy = false;
+  bool _awaitingRefresh = false;
 
   Expense? get expense => _expense;
   ExpenseEditConflict? get conflict => _conflict;
   ExpenseInput? get pendingEdit => _pending?.input;
   bool get pendingDelete => _pending != null && _pending!.input == null;
-  bool get canRetry => _pending != null && !_busy;
+  bool get awaitingRefresh => _awaitingRefresh;
+  bool get canRetry => (_pending != null || _awaitingRefresh) && !_busy;
 
   Future<void> refresh() async {
     final expense = _expense;
@@ -29,7 +31,7 @@ class ExpenseEditSession {
       if (_conflict != null) {
         await _reloadConflict();
       } else {
-        _expense = await _repository.getExpense(expense.id);
+        await _readLatest(expense.id);
       }
     } finally {
       _busy = false;
@@ -42,21 +44,38 @@ class ExpenseEditSession {
 
   Future<void> _start(ExpenseInput? input) {
     final expense = _expense;
-    if (_busy || _pending != null || _conflict != null || expense == null) {
+    if (_busy || canRetry || _conflict != null || expense == null) {
       throw StateError('The previous expense operation must be resolved first');
     }
     _pending = (base: expense, input: input, key: const Uuid().v4());
-    return retry();
+    return _submitPending(replaying: false);
   }
 
-  Future<void> retry() async {
+  Future<void> retry() =>
+      _awaitingRefresh ? refresh() : _submitPending(replaying: true);
+
+  Future<void> _submitPending({required bool replaying}) async {
     final pending = _pending;
     if (_busy || pending == null) {
       throw StateError('No expense operation is available to retry');
     }
     _busy = true;
     try {
-      final (:base, :input, :key) = pending;
+      await _sendMutation(pending, replaying: replaying);
+      if (_awaitingRefresh) {
+        await _readLatest(pending.base.id);
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _sendMutation(
+    _ExpenseMutation pending, {
+    required bool replaying,
+  }) async {
+    final (:base, :input, :key) = pending;
+    try {
       if (input == null) {
         await _repository.deleteExpense(
           base.id,
@@ -65,11 +84,17 @@ class ExpenseEditSession {
         );
         _expense = null;
       } else {
-        _expense = await _repository.updateExpense(
+        final updated = await _repository.updateExpense(
           base,
           input,
           idempotencyKey: key,
         );
+        if (replaying) {
+          // The idempotency response describes the original write.
+          _awaitingRefresh = true;
+        } else {
+          _expense = updated;
+        }
       }
       _pending = null;
     } on ExpenseRequestFailure catch (failure) {
@@ -90,9 +115,12 @@ class ExpenseEditSession {
         }
         rethrow;
       }
-    } finally {
-      _busy = false;
     }
+  }
+
+  Future<void> _readLatest(String expenseId) async {
+    _expense = await _repository.getExpense(expenseId);
+    _awaitingRefresh = false;
   }
 
   Future<void> reloadConflict() async {

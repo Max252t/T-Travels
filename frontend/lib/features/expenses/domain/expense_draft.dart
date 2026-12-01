@@ -4,10 +4,6 @@ import 'package:uuid/uuid.dart';
 
 import 'expense.dart';
 
-class ExpenseDraftStore {
-  ExpenseDraft? pending;
-}
-
 class ExpenseDraft {
   final _keys = <(ExpenseDetails, ExpenseSplitType, String, String?), String>{};
   ExpenseInput? _lastInput;

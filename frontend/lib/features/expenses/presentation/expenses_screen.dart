@@ -8,7 +8,7 @@ import '../../../core/ruble_amount.dart';
 import '../../disputes/data/http_disputes_repository.dart';
 import '../../disputes/presentation/expense_dispute_screen.dart';
 import '../../trips/presentation/trip_widgets.dart';
-import '../application/expense_edit_session.dart';
+import '../application/expense_draft_store.dart';
 import '../domain/expense.dart';
 import '../domain/expense_draft.dart';
 import '../domain/expenses_repository.dart';
@@ -44,7 +44,6 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   static const _pageSize = 20;
 
   final _scroll = ScrollController();
-  final _unresolvedEdits = <String, ExpenseEditSession>{};
   late final _drafts = widget.drafts ?? ExpenseDraftStore();
   List<Expense> _expenses = [];
   final _memberNames = ValueNotifier<Map<String, String>>({});
@@ -209,14 +208,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           onOpenDispute: widget.currentUserId == null
               ? null
               : () => _openDispute(expense.id, widget.currentUserId!),
-          unresolvedEdit: _unresolvedEdits[expense.id],
-          onEditSessionChanged: (session) {
-            if (session.canRetry || session.conflict != null) {
-              _unresolvedEdits[expense.id] = session;
-            } else {
-              _unresolvedEdits.remove(expense.id);
-            }
-          },
+          unresolvedEdit: _drafts.unresolvedEdit(expense.id),
+          onEditSessionChanged: (session) =>
+              _drafts.retainEdit(expense.id, session),
         ),
       ),
     );

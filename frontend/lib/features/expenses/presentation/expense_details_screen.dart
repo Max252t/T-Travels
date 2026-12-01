@@ -48,6 +48,7 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
 
   Future<ExpenseEditSession> _load() async {
     if (widget.unresolvedEdit case final session?) {
+      if (session.awaitingRefresh) return session;
       try {
         await session.refresh();
       } catch (_) {
@@ -361,7 +362,7 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
                       style: secondaryButtonStyle,
                       onPressed:
                           _deleting ||
-                              session.pendingEdit != null ||
+                              (session.canRetry && !session.pendingDelete) ||
                               conflict != null
                           ? null
                           : session.pendingDelete

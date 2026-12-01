@@ -82,7 +82,16 @@ void main() {
     () async {
       final attempts = <http.Request>[];
       final repository = _repository((request) async {
-        if (request.method == 'GET') return _expense(participantId: 'friend');
+        if (request.method == 'GET' && attempts.isEmpty) {
+          return _expense(participantId: 'friend');
+        }
+        if (request.method == 'GET') {
+          return _expense(
+            version: 5,
+            participantId: 'friend',
+            participantPoints: 3000,
+          );
+        }
         expect(request.method, 'PATCH');
         attempts.add(request);
         if (attempts.length == 1) throw http.ClientException('connection lost');
