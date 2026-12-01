@@ -203,6 +203,41 @@ void main() {
     },
   );
 
+  test('replays a confirmed open if rereading the expense failed', () async {
+    final posts = <({String? key, String body})>[];
+    var expenseReads = 0;
+    final repository = _mockRepository((request) async {
+      switch ((request.method, request.url.path)) {
+        case ('POST', '$_expensePath/dispute'):
+          posts.add((
+            key: request.headers['idempotency-key'],
+            body: request.body,
+          ));
+          return jsonResponse(201, _openDispute);
+        case ('GET', _expensePath):
+          if (++expenseReads == 1) {
+            throw http.ClientException('Connection interrupted', request.url);
+          }
+          // The dispute closed between the successful open and the replay.
+          return jsonResponse(200, {});
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    });
+
+    final attempt = OpenDisputeAttempt(_reason);
+    await expectLater(
+      repository.open(attempt),
+      throwsA(isA<http.ClientException>()),
+    );
+    expect(await repository.open(attempt), isNull);
+    expect(posts, [
+      (key: attempt.idempotencyKey, body: jsonEncode({'reason': _reason})),
+      (key: attempt.idempotencyKey, body: jsonEncode({'reason': _reason})),
+    ]);
+    expect(expenseReads, 2);
+  });
+
   test('on concurrent resolution uses the current expense, including a newer dispute', () async {
     const replacementId = '9c2583da-cf27-49a2-aaa6-f9149a5c4aa4';
     var replacementOpen = false;
