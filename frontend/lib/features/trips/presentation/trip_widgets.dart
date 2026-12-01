@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../../app/app_theme.dart';
+import '../../../core/ruble_amount.dart';
 import '../domain/trip.dart';
 import '../domain/trips_repository.dart';
 
@@ -166,11 +167,4 @@ String tripStatus(TripDetails details) {
 String tripBudget(Trip trip) =>
     '${formatTripAmount(trip.details.budgetKopecks)}\u00a0${trip.currency == 'RUB' ? '₽' : trip.currency}';
 
-String formatTripAmount(int kopecks) {
-  final rubles = '${kopecks ~/ 100}'.replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+(?!\d))'),
-    (_) => '\u00a0',
-  );
-  final cents = kopecks % 100;
-  return cents == 0 ? rubles : '$rubles,${'$cents'.padLeft(2, '0')}';
-}
+String formatTripAmount(int kopecks) => formatRubleAmount(kopecks);

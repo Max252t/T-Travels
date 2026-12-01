@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../app/api_scope.dart';
 import '../../../app/app_theme.dart';
-import '../../invitations/data/invitations_repository.dart';
-import '../../invitations/presentation/join_by_code_screen.dart';
+import '../../notifications/data/http_notifications_repository.dart';
+import '../../notifications/presentation/notifications_screen.dart';
 import '../domain/trip.dart';
-import '../domain/trip_creation_draft.dart';
 import '../domain/trips_repository.dart';
-import 'create_trip_screen.dart';
+import 'trip_catalog.dart';
 import 'trip_details_screen.dart';
 import 'trip_widgets.dart';
 
@@ -15,148 +15,83 @@ class TripsScreen extends StatefulWidget {
   const TripsScreen({
     super.key,
     required this.repository,
-    this.invitations,
+    this.currentUserId,
     this.onSignOut,
     this.imagePicker,
+    this.catalog,
+    this.onNotifications,
+    this.onOpenTrip,
+    this.onJoinByCode,
+    this.knownUserNames = const {},
   });
 
   final TripsRepository repository;
-  final InvitationsRepository? invitations;
+  final String? currentUserId;
   final VoidCallback? onSignOut;
   final ImagePicker? imagePicker;
+  final TripCatalog? catalog;
+  final VoidCallback? onNotifications;
+  final ValueChanged<Trip>? onOpenTrip;
+  final VoidCallback? onJoinByCode;
+  final Map<String, String> knownUserNames;
 
   @override
   State<TripsScreen> createState() => _TripsScreenState();
 }
 
 class _TripsScreenState extends State<TripsScreen> {
-  static const _pageSize = 20;
-
-  List<Trip> _trips = [];
-  TripCreationDraft _draft = TripCreationDraft();
-  int _nextOffset = 0;
-  int _generation = 0;
-  int _coverRevision = 0;
-  bool _hasMore = false;
-  bool _loadingFirstPage = false;
-  bool _loadingMore = false;
-  bool _firstPageFailed = false;
-  bool _moreFailed = false;
+  late final _catalog = widget.catalog ?? TripCatalog(widget.repository);
+  HttpNotificationsRepository? _notifications;
 
   @override
   void initState() {
     super.initState();
-    _loadFirstPage();
+    if (widget.catalog == null) _catalog.refresh();
   }
 
-  Future<void> _loadFirstPage() async {
-    final generation = ++_generation;
-    setState(() {
-      _loadingFirstPage = true;
-      _loadingMore = false;
-      _firstPageFailed = false;
-      _moreFailed = false;
-    });
-    try {
-      final page = await widget.repository.listTrips(
-        limit: _pageSize,
-        offset: 0,
-      );
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _trips = page;
-        _coverRevision++;
-        _nextOffset = page.length;
-        _hasMore = page.length == _pageSize;
-        _loadingFirstPage = false;
-      });
-    } catch (_) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _firstPageFailed = true;
-        _loadingFirstPage = false;
-      });
-    }
+  @override
+  void dispose() {
+    if (widget.catalog == null) _catalog.dispose();
+    super.dispose();
   }
 
-  Future<void> _loadMore() async {
-    if (_loadingFirstPage || _loadingMore || _firstPageFailed || !_hasMore) {
-      return;
-    }
-    final generation = _generation;
-    setState(() {
-      _loadingMore = true;
-      _moreFailed = false;
-    });
-    try {
-      final page = await widget.repository.listTrips(
-        limit: _pageSize,
-        offset: _nextOffset,
-      );
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _trips = {
-          for (final trip in [..._trips, ...page]) trip.id: trip,
-        }.values.toList();
-        _nextOffset += page.length;
-        _hasMore = page.length == _pageSize;
-        _loadingMore = false;
-      });
-    } catch (_) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _moreFailed = true;
-        _loadingMore = false;
-      });
-    }
-  }
+  Future<void> _openCreate({bool startOver = false}) => _catalog.openCreate(
+    context,
+    startOver: startOver,
+    imagePicker: widget.imagePicker,
+  );
 
-  Future<void> _openCreate({bool startOver = false}) async {
-    if (startOver) _draft = TripCreationDraft();
-    Trip? created;
-    await Navigator.of(context).push<void>(
+  void _openNotifications() {
+    final api = ApiScope.of(context);
+    final repository = _notifications ??= HttpNotificationsRepository(
+      api.client,
+      api.baseUri,
+    );
+    Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => CreateTripScreen(
-          repository: widget.repository,
-          draft: _draft,
-          imagePicker: widget.imagePicker,
-          onCreated: (trip) => created = trip,
+        builder: (_) => NotificationsScreen(
+          repository: repository,
+          tripNames: {
+            for (final trip in _catalog.trips) trip.id: trip.details.name,
+          },
+          userNames: widget.knownUserNames,
         ),
       ),
     );
-    if (!mounted) return;
-    final trip = created;
-    if (trip != null) {
-      setState(() {
-        _draft = TripCreationDraft();
-        _trips = [trip, ..._trips.where((existing) => existing.id != trip.id)];
-      });
-    }
-    await _loadFirstPage();
   }
 
-  Future<void> _openJoin(InvitationsRepository repository) async {
-    final trip = await Navigator.of(context).push<Trip>(
+  void _openTrip(Trip trip) {
+    _catalog.select(trip);
+    Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => JoinByCodeScreen(repository: repository),
+        builder: (_) => TripDetailsScreen(
+          repository: widget.repository,
+          tripId: trip.id,
+          currentUserId: widget.currentUserId,
+        ),
       ),
     );
-    if (!mounted || trip == null) return;
-    setState(() {
-      _trips = [trip, ..._trips.where((existing) => existing.id != trip.id)];
-    });
-    await _loadFirstPage();
   }
-
-  void _openTrip(Trip trip) => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => TripDetailsScreen(
-        repository: widget.repository,
-        tripId: trip.id,
-        invitations: widget.invitations,
-      ),
-    ),
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -169,6 +104,11 @@ class _TripsScreenState extends State<TripsScreen> {
         scrolledUnderElevation: 0,
         title: Text('Мои поездки', style: style?.copyWith(fontSize: 27)),
         actions: [
+          IconButton(
+            tooltip: 'Уведомления',
+            onPressed: widget.onNotifications ?? _openNotifications,
+            icon: const Icon(Icons.notifications_outlined),
+          ),
           if (widget.onSignOut case final signOut?)
             IconButton(
               tooltip: 'Выйти из аккаунта',
@@ -180,32 +120,38 @@ class _TripsScreenState extends State<TripsScreen> {
       ),
       body: SafeArea(
         top: false,
-        child: _loadingFirstPage && _trips.isEmpty
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(onRefresh: _loadFirstPage, child: _buildList()),
+        child: ListenableBuilder(
+          listenable: _catalog,
+          builder: (context, _) => _catalog.loading && _catalog.trips.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _catalog.refresh,
+                  child: _buildList(),
+                ),
+        ),
       ),
     );
   }
 
   Widget _buildList() {
-    final showEmpty = _trips.isEmpty && !_firstPageFailed;
+    final showEmpty = _catalog.trips.isEmpty && !_catalog.failed;
     return ColoredBox(
-      color: _trips.isEmpty ? Colors.white : const Color(0xFFF6F8FB),
+      color: _catalog.trips.isEmpty ? Colors.white : const Color(0xFFF6F8FB),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, showEmpty ? 25 : 14, 16, 24),
-        itemCount: _trips.length + 1,
+        itemCount: _catalog.trips.length + 1,
         separatorBuilder: (_, _) => const SizedBox(height: 14),
         itemBuilder: (context, index) {
-          if (index == _trips.length) {
+          if (index == _catalog.trips.length) {
             return showEmpty ? _buildEmpty() : _buildActions();
           }
-          final trip = _trips[index];
+          final trip = _catalog.trips[index];
           return _TripCard(
-            key: ValueKey((trip.id, _coverRevision)),
+            key: ValueKey((trip.id, _catalog.coverRevision)),
             repository: widget.repository,
             trip: trip,
-            onTap: () => _openTrip(trip),
+            onTap: () => (widget.onOpenTrip ?? _openTrip)(trip),
           );
         },
       ),
@@ -235,22 +181,22 @@ class _TripsScreenState extends State<TripsScreen> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 14,
     children: [
-      if (_firstPageFailed)
+      if (_catalog.failed)
         TripLoadError(
           message: 'Не удалось загрузить поездки',
-          onRetry: _loadFirstPage,
+          onRetry: _catalog.refresh,
         )
-      else if (_moreFailed)
+      else if (_catalog.moreFailed)
         TripLoadError(
           message: 'Не удалось загрузить следующие поездки',
-          onRetry: _loadMore,
+          onRetry: _catalog.loadMore,
         )
-      else if (_loadingMore || _loadingFirstPage)
+      else if (_catalog.loadingMore || _catalog.loading)
         const Center(child: CircularProgressIndicator())
-      else if (_hasMore)
+      else if (_catalog.hasMore)
         FilledButton(
           style: secondaryButtonStyle,
-          onPressed: _loadMore,
+          onPressed: _catalog.loadMore,
           child: const Text('Загрузить ещё'),
         ),
       _createActions(),
@@ -258,7 +204,7 @@ class _TripsScreenState extends State<TripsScreen> {
   );
 
   Widget _createActions({bool compact = false}) {
-    final hasPendingCreation = _draft.details != null;
+    final hasPendingCreation = _catalog.hasPendingCreation;
     return Column(
       crossAxisAlignment: compact
           ? CrossAxisAlignment.start
@@ -280,10 +226,10 @@ class _TripsScreenState extends State<TripsScreen> {
             onPressed: () => _openCreate(startOver: true),
             child: const Text('Начать заново'),
           ),
-        if (widget.invitations case final repository?)
+        if (widget.onJoinByCode case final onJoinByCode?)
           FilledButton(
             style: secondaryButtonStyle,
-            onPressed: () => _openJoin(repository),
+            onPressed: onJoinByCode,
             child: const Text('Вступить по коду'),
           ),
       ],

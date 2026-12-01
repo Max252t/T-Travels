@@ -6,11 +6,9 @@ import '../features/auth/presentation/auth_error_message.dart';
 import '../features/auth/presentation/auth_form_widgets.dart';
 import '../features/auth/presentation/registration_screen.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
-import '../features/invitations/data/invitations_repository.dart';
-import '../features/trips/data/http_trips_repository.dart';
-import '../features/trips/presentation/trips_screen.dart';
 import 'api_scope.dart';
 import 'app_theme.dart';
+import 'authorized_main.dart';
 
 class TravelApp extends StatelessWidget {
   const TravelApp({super.key, required this.session});
@@ -46,7 +44,6 @@ class _SessionGateState extends State<_SessionGate> {
   String _email = '';
   String? _notice;
   late SessionPhase _phase;
-  InvitationsRepository? _invitations;
 
   AuthSession get _session => widget.session;
 
@@ -66,7 +63,6 @@ class _SessionGateState extends State<_SessionGate> {
   void _sessionChanged() {
     final phase = _session.phase;
     if (_phase == SessionPhase.signedIn && phase != SessionPhase.signedIn) {
-      _invitations = null;
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
     setState(() {
@@ -96,19 +92,6 @@ class _SessionGateState extends State<_SessionGate> {
         '${authErrorMessage(failure.cause)}';
   });
 
-  Widget _tripsHome(BuildContext context) {
-    final api = ApiScope.of(context);
-    return TripsScreen(
-      key: ValueKey(_session.user!.id),
-      repository: HttpTripsRepository(api.client, api.baseUri),
-      invitations: _invitations ??= InvitationsRepository(
-        api.client,
-        api.baseUri,
-      ),
-      onSignOut: _session.signOut,
-    );
-  }
-
   @override
   Widget build(BuildContext context) => switch (_phase) {
     SessionPhase.signedOut when _registering => RegistrationScreen(
@@ -123,7 +106,11 @@ class _SessionGateState extends State<_SessionGate> {
       notice: _notice,
       onRegister: _openRegistration,
     ),
-    SessionPhase.signedIn => _tripsHome(context),
+    SessionPhase.signedIn => AuthorizedMain(
+      key: ValueKey(_session.user!.id),
+      user: _session.user!,
+      onSignOut: _session.signOut,
+    ),
     SessionPhase.unavailable => _SessionPage(
       message: authErrorMessage(_session.failure!),
       action: AuthButton(label: 'Повторить', onPressed: _session.retryProfile),

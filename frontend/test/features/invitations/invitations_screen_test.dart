@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:t_travels/app/main_tab.dart';
 import 'package:t_travels/app/travel_app.dart';
 
 import '../../auth_test_support.dart';
@@ -16,6 +17,11 @@ const _invite = '$_tripPath/invitations';
 const _join = '$_trips/join';
 const _name = 'Три дня в Казани';
 const _code = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const _participant = {
+  'id': '6c120458-a6fd-411a-b3ad-bf92ab770c87',
+  'email': 'anna@example.com',
+  'name': 'Анна',
+};
 const _otherCode = 'BCDEFGHIJKLMNOPQRSTUVWXYZ2';
 final _uuid = RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$');
 
@@ -38,6 +44,8 @@ void main() {
           return jsonResponse(200, [_trip(role: 'owner')]);
         case ('GET', _tripPath):
           return jsonResponse(200, _trip(role: 'owner'));
+        case ('GET', '/api/v1/notifications'):
+          return jsonResponse(200, []);
         case ('POST', _invite):
           final key = _operationKey(request);
           keys.add(key);
@@ -86,7 +94,15 @@ void main() {
       switch ((request.method, request.url.path)) {
         case ('GET', _trips):
           listReads++;
-          return jsonResponse(200, membership.values.toList());
+          return jsonResponse(200, [
+            if (membership.isNotEmpty)
+              {
+                ..._trip(),
+                'id': 'aa86b235-3188-4b2c-9262-532a979ed4b1',
+                'name': 'Другая поездка',
+              },
+            ...membership.values,
+          ]);
         case ('POST', _join):
           final key = _operationKey(request);
           keys.add(key);
@@ -101,10 +117,33 @@ void main() {
           return jsonResponse(200, trip);
         case ('GET', _tripPath):
           return jsonResponse(200, _trip());
+        case ('GET', '/api/v1/notifications'):
+          return jsonResponse(200, []);
+        case (
+          'GET',
+          '$_tripPath/members' ||
+              '$_tripPath/expenses' ||
+              '$_tripPath/balances' ||
+              '$_tripPath/settlements',
+        ):
+          final response = jsonResponse(200, []);
+          return http.Response.bytes(
+            response.bodyBytes,
+            200,
+            headers: {...response.headers, 'x-snapshot-revision': '1'},
+          );
+        case ('GET', '$_tripPath/settlements/suggestions'):
+          return jsonResponse(200, {
+            'transfers': [],
+            'revision': 1,
+            'optimal': true,
+            'has_open_disputes': false,
+          });
         default:
           fail('Unexpected request ${request.method} ${request.url}');
       }
-    });
+    }, participant: true);
+    expect(find.text('Анна'), findsOneWidget);
     expect(find.text('Пока нет поездок'), findsOneWidget);
     await _tap(tester, find.widgetWithText(FilledButton, 'Вступить по коду'));
     await _tap(tester, find.text('Вставить'));
@@ -129,6 +168,19 @@ void main() {
     expect(membership, hasLength(1));
     expect(listReads, 2);
 
+    for (final tab in [MainTab.expenses, MainTab.debts, MainTab.history]) {
+      await _tapTab(tester, tab);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('trip-selector')),
+          matching: find.text(_name),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Не удалось загрузить'), findsNothing);
+    }
+
+    await _tapTab(tester, MainTab.trips);
     await _tap(tester, find.text(_name));
     expect(find.text('Участник'), findsOneWidget);
     expect(find.text('Пригласить по коду'), findsNothing);
@@ -143,6 +195,8 @@ void main() {
         switch ((request.method, request.url.path)) {
           case ('GET', _trips):
             return jsonResponse(200, [_trip()]);
+          case ('GET', '/api/v1/notifications'):
+            return jsonResponse(200, []);
           case ('POST', _join):
             keys.add(_operationKey(request));
             final body = jsonDecode(
@@ -155,6 +209,8 @@ void main() {
         }
       });
 
+      await _tapTab(tester, MainTab.trips);
+      expect(find.text('Мои поездки'), findsOneWidget);
       await _tap(tester, find.widgetWithText(FilledButton, 'Вступить по коду'));
       final code = find.byType(TextField);
       final join = find.widgetWithText(FilledButton, 'Вступить');
@@ -179,17 +235,20 @@ void main() {
   );
 }
 
-Future<void> _openApp(WidgetTester tester, MockClientHandler handle) async {
+Future<void> _openApp(
+  WidgetTester tester,
+  MockClientHandler handle, {
+  bool participant = false,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 740);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
-  final session = testSession(store: MemoryTokenStore(initialTokens), (
-    request,
-  ) async {
-    expect(request.headers['authorization'], 'Bearer first-access');
+  final tokens = participant ? rotatedTokens : initialTokens;
+  final session = testSession(store: MemoryTokenStore(tokens), (request) async {
+    expect(request.headers['authorization'], 'Bearer ${tokens.accessToken}');
     if (request.url.path == '/api/v1/users/me') {
-      return jsonResponse(200, testUser);
+      return jsonResponse(200, participant ? _participant : testUser);
     }
     return handle(request);
   });
@@ -198,6 +257,14 @@ Future<void> _openApp(WidgetTester tester, MockClientHandler handle) async {
   await tester.pumpWidget(TravelApp(session: session));
   await tester.pumpAndSettle();
 }
+
+Future<void> _tapTab(WidgetTester tester, MainTab tab) => _tap(
+  tester,
+  find.descendant(
+    of: find.byType(MainNavigation),
+    matching: find.text(tab.label),
+  ),
+);
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
