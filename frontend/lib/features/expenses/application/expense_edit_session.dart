@@ -18,6 +18,23 @@ class ExpenseEditSession {
   ExpenseInput? get pendingEdit => _pending?.input;
   bool get canRetry => _pending != null && !_busy;
 
+  Future<void> refresh() async {
+    final expense = _expense;
+    if (_busy || expense == null) {
+      throw StateError('The expense is unavailable for refresh');
+    }
+    _busy = true;
+    try {
+      if (_conflict != null) {
+        await _reloadConflict();
+      } else {
+        _expense = await _repository.getExpense(expense.id);
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
   Future<void> save(ExpenseInput input) => _start(input);
 
   Future<void> delete() => _start(null);

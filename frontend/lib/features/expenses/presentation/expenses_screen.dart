@@ -8,6 +8,7 @@ import '../../../core/ruble_amount.dart';
 import '../../disputes/data/http_disputes_repository.dart';
 import '../../disputes/presentation/expense_dispute_screen.dart';
 import '../../trips/presentation/trip_widgets.dart';
+import '../application/expense_edit_session.dart';
 import '../domain/expense.dart';
 import '../domain/expense_draft.dart';
 import '../domain/expenses_repository.dart';
@@ -45,9 +46,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   static const _pageSize = 20;
 
   final _scroll = ScrollController();
+  final _unresolvedEdits = <String, ExpenseEditSession>{};
   late final _drafts = widget.drafts ?? ExpenseDraftStore();
   List<Expense> _expenses = [];
-  Map<String, String> _memberNames = {};
+  final _memberNames = ValueNotifier<Map<String, String>>({});
   String? _revision;
   int _nextOffset = 0;
   int _generation = 0;
@@ -66,6 +68,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _memberNames.dispose();
     super.dispose();
   }
 
@@ -105,7 +108,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       final members = await widget.repository.listMembers();
       if (!mounted || generation != _generation) return;
       setState(
-        () => _memberNames = {
+        () => _memberNames.value = {
           for (final member in members) member.id: member.name,
         },
       );
@@ -204,6 +207,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           currentUserId: widget.currentUserId,
           isOrganizer: widget.isOrganizer,
           onExpenseChanged: _expenseChanged,
+          unresolvedEdit: _unresolvedEdits[expense.id],
+          onEditSessionChanged: (session) {
+            if (session.canRetry || session.conflict != null) {
+              _unresolvedEdits[expense.id] = session;
+            } else {
+              _unresolvedEdits.remove(expense.id);
+            }
+          },
         ),
       ),
     );
@@ -268,7 +279,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       return _ExpenseCard(
         key: ValueKey(expense.id),
         expense: expense,
-        memberNames: _memberNames,
+        memberNames: _memberNames.value,
         onTap: () => _openDetails(expense),
       );
     },

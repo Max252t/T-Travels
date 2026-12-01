@@ -49,6 +49,7 @@ void main() {
     tester,
   ) async {
     _setPhoneSize(tester);
+    final membersResponse = Completer<http.Response>();
     final session = testSession(store: MemoryTokenStore(initialTokens), (
       request,
     ) async {
@@ -64,7 +65,7 @@ void main() {
         case ('GET', _tripPath):
           return jsonResponse(200, _trip);
         case ('GET', _membersPath):
-          return _snapshot(_members);
+          return membersResponse.future;
         case ('GET', _expensesPath):
           return _snapshot([_expense()]);
         case ('GET', _expensePath):
@@ -89,6 +90,9 @@ void main() {
 
     expect(find.text('Актуальный обед'), findsOneWidget);
     expect(find.text('Чай и обед'), findsOneWidget);
+    expect(find.textContaining('Еда · Оплатил Участник'), findsOneWidget);
+    membersResponse.complete(_snapshot(_members));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Еда · Оплатил Максим'), findsOneWidget);
     expect(_share('Ира', '33,34'), findsOneWidget);
     await _tapFormButton(tester, 'К расходам');
@@ -182,6 +186,67 @@ void main() {
       expect(listReads, 3);
     },
   );
+
+  testWidgets('retries the same edit after returning to the expense list', (
+    tester,
+  ) async {
+    var listed = _expense();
+    var detailReads = 0;
+    final patches = <http.Request>[];
+    final client = MockClient((request) async {
+      switch ((request.method, request.url.path)) {
+        case ('GET', _membersPath):
+          return _snapshot(_members);
+        case ('GET', _expensesPath):
+          return _snapshot([listed]);
+        case ('GET', _expensePath):
+          detailReads++;
+          return jsonResponse(200, listed);
+        case ('PATCH', _expensePath):
+          patches.add(request);
+          if (patches.length == 1) {
+            listed = {
+              ...listed,
+              'version': 2,
+              'amount': 12000,
+              'participants': [
+                for (final id in [_ira, _anna, _vera])
+                  {'user_id': id, 'amount': 4000},
+              ],
+            };
+            throw http.ClientException('response lost');
+          }
+          return jsonResponse(200, listed);
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    });
+    await _pumpExpenses(tester, client, currentUserId: _max, isOrganizer: true);
+    await _tapFormButton(tester, _title);
+    await _tapFormButton(tester, 'Редактировать расход');
+    await _enterField(tester, 'Сумма', '120');
+    await _tapFormButton(tester, 'Сохранить правку');
+    expect(find.text('Повторить сохранение'), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await _tapFormButton(tester, 'К расходам');
+    await _tapFormButton(tester, _title);
+    expect(detailReads, 2);
+    expect(find.text('120\u00a0₽'), findsOneWidget);
+    await _tapFormButton(tester, 'Редактировать расход');
+    await _tapFormButton(tester, 'Повторить сохранение');
+
+    expect(patches, hasLength(2));
+    expect(jsonDecode(patches.first.body), {'version': 1, 'amount': 12000});
+    expect(patches.last.body, patches.first.body);
+    expect(
+      patches.last.headers['idempotency-key'],
+      patches.first.headers['idempotency-key'],
+    );
+    await _tapFormButton(tester, 'К расходам');
+    expect(_share('Вера', '40'), findsOneWidget);
+  });
 
   testWidgets(
     'adds 100 rubles for three and displays server shares via the trip card',
@@ -652,6 +717,7 @@ Future<void> _pumpExpenses(
   WidgetTester tester,
   http.Client client, {
   String? currentUserId,
+  bool isOrganizer = false,
 }) async {
   _setPhoneSize(tester);
   addTearDown(client.close);
@@ -665,6 +731,7 @@ Future<void> _pumpExpenses(
         repository: HttpExpensesRepository(client, testBaseUri, _tripId),
         tripName: _trip['name'] as String,
         currentUserId: currentUserId,
+        isOrganizer: isOrganizer,
       ),
     ),
   );

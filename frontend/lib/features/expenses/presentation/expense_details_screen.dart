@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../app/app_theme.dart';
@@ -16,14 +17,18 @@ class ExpenseDetailsScreen extends StatefulWidget {
     required this.expenseId,
     required this.memberNames,
     required this.onExpenseChanged,
+    required this.onEditSessionChanged,
+    this.unresolvedEdit,
     this.currentUserId,
     this.isOrganizer = false,
   });
 
   final ExpensesRepository repository;
   final String expenseId;
-  final Map<String, String> memberNames;
+  final ValueListenable<Map<String, String>> memberNames;
   final ValueChanged<Expense> onExpenseChanged;
+  final ValueChanged<ExpenseEditSession> onEditSessionChanged;
+  final ExpenseEditSession? unresolvedEdit;
   final String? currentUserId;
   final bool isOrganizer;
 
@@ -35,6 +40,14 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
   late Future<ExpenseEditSession> _session = _load();
 
   Future<ExpenseEditSession> _load() async {
+    if (widget.unresolvedEdit case final session?) {
+      try {
+        await session.refresh();
+      } catch (_) {
+        // The outstanding request can still be retried if the read failed.
+      }
+      return session;
+    }
     final expense = await widget.repository.getExpense(widget.expenseId);
     return ExpenseEditSession(widget.repository, expense);
   }
@@ -48,7 +61,9 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
         ),
       ),
     );
-    if (!mounted || changed == null) return;
+    if (!mounted) return;
+    widget.onEditSessionChanged(session);
+    if (changed == null) return;
     setState(() {});
     widget.onExpenseChanged(changed);
   }
@@ -59,7 +74,6 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
         expense.canManage(userId: userId, isOrganizer: widget.isOrganizer);
   }
 
-  String _name(String id) => widget.memberNames[id] ?? 'Участник';
   String _amount(int kopecks) => '${formatRubleAmount(kopecks)}\u00a0₽';
 
   @override
@@ -71,7 +85,10 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
       if (snapshot.connectionState == ConnectionState.done &&
           session != null &&
           expense != null) {
-        return _buildDetails(session, expense);
+        return ValueListenableBuilder(
+          valueListenable: widget.memberNames,
+          builder: (_, names, _) => _buildDetails(session, expense, names),
+        );
       }
       return Scaffold(
         appBar: const TripAppBar('Детали расхода'),
@@ -90,7 +107,12 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
     },
   );
 
-  Widget _buildDetails(ExpenseEditSession session, Expense expense) {
+  Widget _buildDetails(
+    ExpenseEditSession session,
+    Expense expense,
+    Map<String, String> memberNames,
+  ) {
+    String name(String id) => memberNames[id] ?? 'Участник';
     final details = expense.details;
     final date = MaterialLocalizations.of(context)
         .formatShortDate(details.date);
@@ -100,7 +122,7 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
     return Scaffold(
       appBar: TripAppBar(
         details.title,
-        subtitle: '$date · $category · Оплатил ${_name(details.payerId)}',
+        subtitle: '$date · $category · Оплатил ${name(details.payerId)}',
       ),
       body: SafeArea(
         top: false,
@@ -133,7 +155,7 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                _name(share.memberId),
+                                name(share.memberId),
                                 style: text.bodySmall,
                               ),
                             ),
