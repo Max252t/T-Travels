@@ -199,8 +199,9 @@ class _InvitationQrScanScreenState extends State<InvitationQrScanScreen>
                       child: ValueListenableBuilder<MobileScannerState>(
                         valueListenable: _camera,
                         builder: (context, state, _) {
-                          if (state.error != null)
+                          if (state.error != null) {
                             return const SizedBox.shrink();
+                          }
                           return Semantics(
                             liveRegion: _invalid,
                             child: Text(
