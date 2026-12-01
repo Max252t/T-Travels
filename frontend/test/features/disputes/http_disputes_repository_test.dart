@@ -61,7 +61,7 @@ void main() {
             return jsonResponse(200, {...testUser, 'id': accountId});
           case ('GET', _expensePath):
             expenseReads.add(accountId);
-            return jsonResponse(200, {if (isOpen) 'dispute': _openDispute});
+            return _expenseResponse(isOpen ? _openDispute : null);
           case ('POST', '$_expensePath/dispute'):
             expect(accountId, _authorId);
             postKeys.add(request.headers['idempotency-key']!);
@@ -96,7 +96,13 @@ void main() {
       final authorRepository = _repository(author.client);
       final otherRepository = _repository(other.client);
       final open = OpenDisputeAttempt(_reason);
-      final current = (await authorRepository.open(open))!;
+      final expense = await authorRepository.open(open);
+      final current = expense.dispute!;
+      expect(expense.amountKopecks, 160000);
+      expect(expense.shares, [
+        (memberId: _authorId, amountKopecks: 70000),
+        (memberId: _otherId, amountKopecks: 90000),
+      ]);
       expect(current.id, _disputeId);
       expect(current.authorId, _authorId);
       expect(current.reason, _reason);
@@ -117,10 +123,10 @@ void main() {
               .having((error) => error.statusCode, 'status', 403),
         ),
       );
-      expect((await otherRepository.load())?.id, current.id);
+      expect((await otherRepository.load()).dispute?.id, current.id);
 
       final resolve = ResolveDisputeAttempt(disputeId: current.id);
-      final closed = (await authorRepository.resolve(resolve))!;
+      final closed = (await authorRepository.resolve(resolve)).dispute!;
       expect(closed.id, current.id);
       expect(closed.isOpen, isFalse);
       expect(closed.canResolve(_authorId), isFalse);
@@ -141,7 +147,7 @@ void main() {
       final requests = <({String path, String key, List<int> body})>[];
       final counts = <String, int>{};
       final repository = _mockRepository((request) async {
-        if (request.method == 'GET') return jsonResponse(200, {});
+        if (request.method == 'GET') return _expenseResponse();
         final path = request.url.path;
         requests.add((
           path: path,
@@ -189,54 +195,63 @@ void main() {
             409,
             'EXPENSE_DISPUTE_OPEN',
           ),
-          ('GET', _expensePath) => jsonResponse(200, {
-            'dispute': {..._openDispute, 'created_by': _otherId},
+          ('GET', _expensePath) => _expenseResponse({
+            ..._openDispute,
+            'created_by': _otherId,
           }),
           _ => fail('Unexpected request: ${request.method} ${request.url}'),
         };
       });
-      final current = await repository.open(
+      final current = (await repository.open(
         OpenDisputeAttempt('Другая причина'),
-      );
+      )).dispute;
       expect(current?.authorId, _otherId);
       expect(current?.reason, _reason);
     },
   );
 
-  test('replays a confirmed open if rereading the expense failed', () async {
-    final posts = <({String? key, String body})>[];
-    var expenseReads = 0;
-    final repository = _mockRepository((request) async {
-      switch ((request.method, request.url.path)) {
-        case ('POST', '$_expensePath/dispute'):
-          posts.add((
-            key: request.headers['idempotency-key'],
-            body: request.body,
-          ));
-          return jsonResponse(201, _openDispute);
-        case ('GET', _expensePath):
-          if (++expenseReads == 1) {
-            throw http.ClientException('Connection interrupted', request.url);
+  for (final status in [201, 409]) {
+    test(
+      'only rereads the expense after an open response of $status',
+      () async {
+        final posts = <({String? key, String body})>[];
+        var expenseReads = 0;
+        final repository = _mockRepository((request) async {
+          switch ((request.method, request.url.path)) {
+            case ('POST', '$_expensePath/dispute'):
+              posts.add((
+                key: request.headers['idempotency-key'],
+                body: request.body,
+              ));
+              return status == 201
+                  ? jsonResponse(201, _openDispute)
+                  : errorResponse(409, 'EXPENSE_DISPUTE_OPEN');
+            case ('GET', _expensePath):
+              if (++expenseReads == 1) {
+                throw http.ClientException(
+                  'Connection interrupted',
+                  request.url,
+                );
+              }
+              return _expenseResponse();
+            default:
+              fail('Unexpected request: ${request.method} ${request.url}');
           }
-          // The dispute closed between the successful open and the replay.
-          return jsonResponse(200, {});
-        default:
-          fail('Unexpected request: ${request.method} ${request.url}');
-      }
-    });
+        });
 
-    final attempt = OpenDisputeAttempt(_reason);
-    await expectLater(
-      repository.open(attempt),
-      throwsA(isA<http.ClientException>()),
+        final attempt = OpenDisputeAttempt(_reason);
+        await expectLater(
+          repository.open(attempt),
+          throwsA(isA<DisputeRefreshFailed>()),
+        );
+        expect((await repository.open(attempt)).dispute, isNull);
+        expect(posts, [
+          (key: attempt.idempotencyKey, body: jsonEncode({'reason': _reason})),
+        ]);
+        expect(expenseReads, 2);
+      },
     );
-    expect(await repository.open(attempt), isNull);
-    expect(posts, [
-      (key: attempt.idempotencyKey, body: jsonEncode({'reason': _reason})),
-      (key: attempt.idempotencyKey, body: jsonEncode({'reason': _reason})),
-    ]);
-    expect(expenseReads, 2);
-  });
+  }
 
   test('on concurrent resolution uses the current expense, including a newer dispute', () async {
     const replacementId = '9c2583da-cf27-49a2-aaa6-f9149a5c4aa4';
@@ -250,19 +265,19 @@ void main() {
           404,
           'DISPUTE_NOT_FOUND',
         ),
-        ('GET', _expensePath) => jsonResponse(200, {
-          if (replacementOpen)
-            'dispute': {..._openDispute, 'id': replacementId},
-        }),
+        ('GET', _expensePath) => _expenseResponse(
+          replacementOpen ? {..._openDispute, 'id': replacementId} : null,
+        ),
         _ => fail('Unexpected request: ${request.method} ${request.url}'),
       };
     });
     final attempt = ResolveDisputeAttempt(disputeId: _disputeId);
-    expect(await repository.resolve(attempt), isNull);
+    expect((await repository.resolve(attempt)).dispute, isNull);
     replacementOpen = true;
-    expect((await repository.resolve(attempt))?.id, replacementId);
+    expect((await repository.resolve(attempt)).dispute?.id, replacementId);
     replayConfirmed = true;
-    expect((await repository.resolve(attempt))?.id, replacementId);
+    final nextAttempt = ResolveDisputeAttempt(disputeId: _disputeId);
+    expect((await repository.resolve(nextAttempt)).dispute?.id, replacementId);
   });
 
   test(
@@ -285,6 +300,17 @@ void main() {
     },
   );
 }
+
+http.Response _expenseResponse([Map<String, Object?>? dispute]) =>
+    jsonResponse(200, {
+      'title': 'Обед',
+      'amount': 160000,
+      'participants': [
+        {'user_id': _authorId, 'amount': 70000},
+        {'user_id': _otherId, 'amount': 90000},
+      ],
+      'dispute': ?dispute,
+    });
 
 HttpDisputesRepository _mockRepository(MockClientHandler handler) {
   final client = MockClient(handler);

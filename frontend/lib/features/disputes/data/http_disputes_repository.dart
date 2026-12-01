@@ -31,14 +31,26 @@ class HttpDisputesRepository implements DisputesRepository {
 
   final http.Client _client;
   final Uri _expenseUri;
+  final _acknowledgements = Expando<Future<http.Response>>();
 
   @override
-  Future<ExpenseDispute?> load() async {
+  Future<DisputeExpense> load() async {
     final response = await _send(http.Request('GET', _expenseUri));
     if (response.statusCode != 200) throw _failure(response);
     final expense = _decode(response) as Map<String, dynamic>;
     final dispute = expense['dispute'] as Map<String, dynamic>?;
-    return dispute == null ? null : _readDispute(dispute);
+    return (
+      title: expense['title'] as String,
+      amountKopecks: expense['amount'] as int,
+      shares: [
+        for (final share in expense['participants'] as List<dynamic>)
+          (
+            memberId: share['user_id'] as String,
+            amountKopecks: share['amount'] as int,
+          ),
+      ],
+      dispute: dispute == null ? null : _readDispute(dispute),
+    );
   }
 
   static ExpenseDispute _readDispute(Map<String, dynamic> dispute) {
@@ -54,31 +66,66 @@ class HttpDisputesRepository implements DisputesRepository {
   }
 
   @override
-  Future<ExpenseDispute?> open(OpenDisputeAttempt attempt) async {
-    await _change(
-      suffix: 'dispute',
-      key: attempt.idempotencyKey,
-      body: {'reason': attempt.reason},
-      success: 201,
-      raceStatus: 409,
-      raceCode: 'EXPENSE_DISPUTE_OPEN',
+  Future<DisputeExpense> open(OpenDisputeAttempt attempt) async {
+    await _acknowledge(
+      attempt,
+      () => _change(
+        suffix: 'dispute',
+        key: attempt.idempotencyKey,
+        body: {'reason': attempt.reason},
+        success: 201,
+        raceStatus: 409,
+        raceCode: 'EXPENSE_DISPUTE_OPEN',
+      ),
     );
-    return load();
+    return _refreshAfterChange();
   }
 
   @override
-  Future<ExpenseDispute?> resolve(ResolveDisputeAttempt attempt) async {
-    final response = await _change(
-      suffix: 'dispute/resolve',
-      key: attempt.idempotencyKey,
-      body: {'dispute_id': attempt.disputeId},
-      success: 200,
-      raceStatus: 404,
-      raceCode: 'DISPUTE_NOT_FOUND',
+  Future<DisputeExpense> resolve(ResolveDisputeAttempt attempt) async {
+    final response = await _acknowledge(
+      attempt,
+      () => _change(
+        suffix: 'dispute/resolve',
+        key: attempt.idempotencyKey,
+        body: {'dispute_id': attempt.disputeId},
+        success: 200,
+        raceStatus: 404,
+        raceCode: 'DISPUTE_NOT_FOUND',
+      ),
     );
-    final current = await load();
-    if (current != null || response.statusCode != 200) return current;
-    return _readDispute(_decode(response) as Map<String, dynamic>);
+    final current = await _refreshAfterChange();
+    if (current.dispute != null || response.statusCode != 200) return current;
+    return (
+      title: current.title,
+      amountKopecks: current.amountKopecks,
+      shares: current.shares,
+      dispute: _readDispute(_decode(response) as Map<String, dynamic>),
+    );
+  }
+
+  Future<http.Response> _acknowledge(
+    Object attempt,
+    Future<http.Response> Function() send,
+  ) async {
+    // A recognized response is final for this attempt, even if the read fails.
+    final pending = _acknowledgements[attempt] ??= send();
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_acknowledgements[attempt], pending)) {
+        _acknowledgements[attempt] = null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<DisputeExpense> _refreshAfterChange() async {
+    try {
+      return await load();
+    } catch (error) {
+      throw DisputeRefreshFailed(error);
+    }
   }
 
   Future<http.Response> _change({

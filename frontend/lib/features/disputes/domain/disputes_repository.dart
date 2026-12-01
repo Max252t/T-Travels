@@ -1,5 +1,13 @@
+import '../../expenses/domain/expense.dart';
 import 'dispute_attempt.dart';
 import 'expense_dispute.dart';
+
+typedef DisputeExpense = ({
+  String title,
+  int amountKopecks,
+  List<ExpenseShare> shares,
+  ExpenseDispute? dispute,
+});
 
 enum DisputeFailureKind { authorRequired, requestFailed }
 
@@ -10,16 +18,22 @@ class DisputeFailure implements Exception {
   final int statusCode;
 }
 
+class DisputeRefreshFailed implements Exception {
+  const DisputeRefreshFailed(this.cause);
+
+  final Object cause;
+}
+
 abstract interface class DisputesRepository {
-  /// Reads the current dispute from the expense. The API omits closed disputes.
-  Future<ExpenseDispute?> load();
+  /// Reads the expense and its current dispute together.
+  Future<DisputeExpense> load();
 
-  /// Returns the current dispute after rereading the expense.
+  /// Returns the refreshed expense and its current dispute.
   /// Reuse [attempt] when retrying the same operation.
-  Future<ExpenseDispute?> open(OpenDisputeAttempt attempt);
+  Future<DisputeExpense> open(OpenDisputeAttempt attempt);
 
-  /// Returns the current dispute after rereading the expense, or the closed
-  /// dispute returned by a successful resolve when no newer dispute is open.
+  /// Returns the refreshed expense. If no newer dispute is open, it includes
+  /// the closed dispute from a successful resolution.
   /// Reuse [attempt] when retrying the same operation.
-  Future<ExpenseDispute?> resolve(ResolveDisputeAttempt attempt);
+  Future<DisputeExpense> resolve(ResolveDisputeAttempt attempt);
 }

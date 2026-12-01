@@ -7,23 +7,15 @@ import '../domain/dispute_attempt.dart';
 import '../domain/disputes_repository.dart';
 import '../domain/expense_dispute.dart';
 
-typedef DisputeShare = ({String name, int amountKopecks});
-
 class ExpenseDisputeScreen extends StatefulWidget {
   const ExpenseDisputeScreen({
     super.key,
     required this.repository,
-    required this.expenseTitle,
-    required this.amountKopecks,
-    required this.shares,
     required this.memberNames,
     required this.currentUserId,
   });
 
   final DisputesRepository repository;
-  final String expenseTitle;
-  final int amountKopecks;
-  final List<DisputeShare> shares;
   final Map<String, String> memberNames;
   final String currentUserId;
 
@@ -34,6 +26,7 @@ class ExpenseDisputeScreen extends StatefulWidget {
 class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
   final _form = GlobalKey<FormState>();
   final _reason = TextEditingController();
+  DisputeExpense? _expense;
   ExpenseDispute? _dispute;
   OpenDisputeAttempt? _openAttempt;
   ResolveDisputeAttempt? _resolveAttempt;
@@ -42,6 +35,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
   bool _sending = false;
   bool _confirming = false;
   bool _closed = false;
+  bool _refreshPending = false;
   String? _feedback;
 
   @override
@@ -61,8 +55,9 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
       final current = await widget.repository.load();
       if (!mounted) return;
       setState(() {
-        _dispute = current;
-        _closed = current?.isOpen == false;
+        _expense = current;
+        _dispute = current.dispute;
+        _closed = current.dispute?.isOpen == false;
         _loading = false;
       });
     } catch (_) {
@@ -83,13 +78,44 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
   }
 
   Future<void> _open() async {
-    if (_sending || !_form.currentState!.validate()) return;
+    if (_sending || (!_refreshPending && !_form.currentState!.validate())) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     final reason = _reason.text.trim();
-    if (_openAttempt?.reason != reason) {
+    if (!_refreshPending && _openAttempt?.reason != reason) {
       _openAttempt = OpenDisputeAttempt(reason);
     }
     await _submit(() => widget.repository.open(_openAttempt!));
+  }
+
+  Future<void> _prepareResolution(ExpenseDispute dispute) async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _feedback = null;
+    });
+    try {
+      final expense = await widget.repository.load();
+      if (!mounted) return;
+      final current = expense.dispute;
+      setState(() {
+        _expense = expense;
+        _dispute = current ?? dispute;
+        _closed = current == null || !current.isOpen;
+        _confirming =
+            current != null &&
+            current.id == dispute.id &&
+            current.canResolve(widget.currentUserId);
+        _sending = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _feedback = 'Не удалось обновить расход. Повторите попытку.';
+      });
+    }
   }
 
   Future<void> _resolve(ExpenseDispute dispute) async {
@@ -104,7 +130,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
   }
 
   Future<void> _submit(
-    Future<ExpenseDispute?> Function() send, {
+    Future<DisputeExpense> Function() send, {
     ExpenseDispute? resolving,
   }) async {
     setState(() {
@@ -112,9 +138,12 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
       _feedback = null;
     });
     try {
-      final current = await send();
+      final expense = await send();
       if (!mounted) return;
+      final current = expense.dispute;
+      if (current == null && resolving == null) _reason.clear();
       setState(() {
+        _expense = expense;
         _closed =
             current?.isOpen == false || (current == null && resolving != null);
         _dispute = current ?? resolving;
@@ -122,6 +151,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
         _resolveAttempt = null;
         _sending = false;
         _confirming = false;
+        _refreshPending = false;
         if (current == null && resolving == null) {
           _feedback = 'Сейчас у расхода нет открытого спора.';
         }
@@ -130,9 +160,11 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
       if (!mounted) return;
       setState(() {
         _sending = false;
-        _feedback =
-            error is DisputeFailure &&
-                error.kind == DisputeFailureKind.authorRequired
+        _refreshPending = error is DisputeRefreshFailed;
+        _feedback = _refreshPending
+            ? 'Не удалось обновить расход. Повторите загрузку.'
+            : error is DisputeFailure &&
+                  error.kind == DisputeFailureKind.authorRequired
             ? 'Закрыть спор может только его автор.'
             : 'Не удалось отправить запрос. Повторите попытку.';
       });
@@ -146,28 +178,29 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
     });
   }
 
-  String _authorName(ExpenseDispute dispute) =>
-      widget.memberNames[dispute.authorId] ??
-      (dispute.authorId == widget.currentUserId ? 'Вы' : 'Участник поездки');
+  String _memberName(String userId) =>
+      widget.memberNames[userId] ??
+      (userId == widget.currentUserId ? 'Вы' : 'Участник поездки');
 
   String _amount(int kopecks) => '${formatRubleAmount(kopecks)} ₽';
 
   @override
   Widget build(BuildContext context) {
+    final expense = _expense;
     final dispute = _dispute;
     final title = _confirming
         ? 'Решение по спору'
         : dispute == null
         ? 'Оспорить расход'
-        : widget.expenseTitle;
+        : expense!.title;
     final subtitle = _confirming
-        ? widget.expenseTitle
-        : dispute == null
-        ? '${widget.expenseTitle} · ${_amount(widget.amountKopecks)}'
+        ? expense!.title
+        : expense != null && dispute == null
+        ? '${expense.title} · ${_amount(expense.amountKopecks)}'
         : null;
 
     return PopScope(
-      canPop: !_sending && !_confirming,
+      canPop: !_sending && (!_confirming || _refreshPending),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _confirming && !_sending) _toggleConfirmation();
       },
@@ -202,8 +235,8 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           spacing: 10,
                           children: dispute == null
-                              ? _openForm(context)
-                              : _disputeContent(context, dispute),
+                              ? _openForm(context, expense!)
+                              : _disputeContent(context, expense!, dispute),
                         ),
                       ],
                     ),
@@ -214,7 +247,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
     );
   }
 
-  List<Widget> _openForm(BuildContext context) => [
+  List<Widget> _openForm(BuildContext context, DisputeExpense expense) => [
     const _DisputeNotice(
       title: 'Текущие доли действуют',
       message: 'После отправки расход будет отмечен как спорный.',
@@ -222,7 +255,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
     TripSurface(
       child: TextFormField(
         controller: _reason,
-        enabled: !_sending,
+        enabled: !_sending && !_refreshPending,
         minLines: 2,
         maxLines: 5,
         decoration: const InputDecoration(labelText: 'Причина'),
@@ -231,18 +264,28 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
             : 'Введите причину от 1 до 1000 символов',
       ),
     ),
-    _shares(context, title: 'Исходные доли'),
+    _shares(context, expense, title: 'Исходные доли'),
     if (_feedback case final feedback?) Text(feedback),
     FilledButton(
       onPressed: _sending ? null : _open,
-      child: Text(_sending ? 'Открываем спор…' : 'Открыть спор'),
+      child: Text(
+        _refreshPending
+            ? 'Повторить загрузку'
+            : _sending
+            ? 'Открываем спор…'
+            : 'Открыть спор',
+      ),
     ),
   ];
 
-  List<Widget> _disputeContent(BuildContext context, ExpenseDispute dispute) {
+  List<Widget> _disputeContent(
+    BuildContext context,
+    DisputeExpense expense,
+    ExpenseDispute dispute,
+  ) {
     final notice = _DisputeNotice(
       title: _closed ? 'Спор закрыт' : 'Расход оспорен',
-      message: '${_authorName(dispute)}: «${dispute.reason}»',
+      message: '${_memberName(dispute.authorId)}: «${dispute.reason}»',
       closed: _closed,
     );
     final canResolve = !_closed && dispute.canResolve(widget.currentUserId);
@@ -253,39 +296,55 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
           title: 'Текущие доли действуют',
           message: 'После закрытия спора доли сохранятся.',
         ),
-        _shares(context, title: 'Подтверждённые доли'),
+        _shares(
+          context,
+          expense,
+          title: 'Подтверждённые доли',
+          emphasized: true,
+        ),
         if (_feedback case final feedback?) Text(feedback),
         FilledButton(
           onPressed: _sending ? null : () => _resolve(dispute),
-          child: Text(_sending ? 'Закрываем спор…' : 'Закрыть спор'),
+          child: Text(
+            _refreshPending
+                ? 'Повторить загрузку'
+                : _sending
+                ? 'Закрываем спор…'
+                : 'Закрыть спор',
+          ),
         ),
       ];
     }
     return [
       if (_closed) notice,
-      _shares(context, title: 'Подтверждённые доли', emphasized: true),
+      _shares(context, expense, title: 'Подтверждённые доли', emphasized: true),
       if (!_closed) notice,
+      if (_feedback case final feedback?) Text(feedback),
       if (canResolve)
         FilledButton(
-          onPressed: _toggleConfirmation,
+          onPressed: _sending ? null : () => _prepareResolution(dispute),
           child: const Text('Принять решение'),
         ),
       FilledButton(
         style: secondaryButtonStyle,
-        onPressed: () => Navigator.of(context).pop(),
+        onPressed: _sending ? null : () => Navigator.of(context).pop(),
         child: const Text('К деталям расхода'),
       ),
     ];
   }
 
   Widget _shares(
-    BuildContext context, {
+    BuildContext context,
+    DisputeExpense expense, {
     required String title,
     bool emphasized = false,
   }) {
     final text = Theme.of(context).textTheme;
-    final shares = widget.shares
-        .map((share) => '${share.name} · ${_amount(share.amountKopecks)}')
+    final shares = expense.shares
+        .map(
+          (share) =>
+              '${_memberName(share.memberId)} · ${_amount(share.amountKopecks)}',
+        )
         .join('  ·  ');
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,7 +358,7 @@ class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
         ),
         if (emphasized)
           Text(
-            _amount(widget.amountKopecks),
+            _amount(expense.amountKopecks),
             style: text.headlineSmall?.copyWith(color: Colors.white),
           ),
         if (shares.isNotEmpty)
