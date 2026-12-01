@@ -168,3 +168,42 @@ String tripBudget(Trip trip) =>
     '${formatTripAmount(trip.details.budgetKopecks)}\u00a0${trip.currency == 'RUB' ? '₽' : trip.currency}';
 
 String formatTripAmount(int kopecks) => formatRubleAmount(kopecks);
+
+class TripCoverPreview extends StatelessWidget {
+  const TripCoverPreview({super.key, required this.cover});
+
+  final TripCover cover;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 10,
+    children: [
+      ClipRRect(
+        borderRadius: buttonRadius,
+        child: Image.memory(
+          cover.bytes,
+          height: 136,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => const SizedBox(height: 136),
+        ),
+      ),
+      TripSurface(
+        radius: fieldRadius,
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [
+            Text(
+              'Фото из галереи',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontSize: 11),
+            ),
+            Text(cover.filename, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      ),
+    ],
+  );
+}
