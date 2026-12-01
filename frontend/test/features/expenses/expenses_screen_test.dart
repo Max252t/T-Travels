@@ -95,19 +95,163 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Еда · Оплатил Максим'), findsOneWidget);
     expect(_share('Ира', '33,34'), findsOneWidget);
+    expect(find.text('Редактировать расход'), findsOneWidget);
+    expect(find.text('Удалить расход'), findsOneWidget);
     await _tapFormButton(tester, 'К расходам');
     expect(find.text(_title), findsOneWidget);
   });
 
+  testWidgets('confirms deletion, reviews a conflict and refreshes the list', (
+    tester,
+  ) async {
+    _setPhoneSize(tester);
+    final deletes = <http.Request>[];
+    var listed = _expense();
+    var removed = false;
+    var listReads = 0;
+    final session = testSession(store: MemoryTokenStore(initialTokens), (
+      request,
+    ) async {
+      expect(
+        request.headers['authorization'],
+        'Bearer ${initialTokens.accessToken}',
+      );
+      switch ((request.method, request.url.path)) {
+        case ('GET', '/api/v1/users/me'):
+          return jsonResponse(200, testUser);
+        case ('GET', '/api/v1/trips'):
+          return jsonResponse(200, [_trip]);
+        case ('GET', _membersPath):
+          return _snapshot(_members);
+        case ('GET', _expensesPath):
+          listReads++;
+          return _snapshot([
+            if (!removed) listed,
+          ], revision: '${listReads + 6}');
+        case ('GET', _expensePath):
+          return jsonResponse(200, listed);
+        case ('DELETE', _expensePath):
+          expect(request.body, isEmpty);
+          deletes.add(request);
+          switch (deletes.length) {
+            case 1:
+              listed = {...listed, 'version': 2, 'title': 'Актуальный обед'};
+              return errorResponse(409, 'VERSION_CONFLICT');
+            case 2:
+              return errorResponse(409, 'EXPENSE_DISPUTE_OPEN');
+            case 3:
+              removed = true;
+              throw http.ClientException('response lost');
+            default:
+              return http.Response('', 204);
+          }
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    });
+    addTearDown(session.dispose);
+    await session.restore();
+    await tester.pumpWidget(TravelApp(session: session));
+    await tester.pumpAndSettle();
+    await _tapFormButton(tester, MainTab.expenses.label);
+    await _tapFormButton(tester, _title);
+
+    await _tapFormButton(tester, 'Удалить расход');
+    expect(find.text('Удалить расход?'), findsOneWidget);
+    await _tapFormButton(tester, 'Отмена');
+    expect(deletes, isEmpty);
+
+    await _tapFormButton(tester, 'Удалить расход');
+    await _tapFormButton(tester, 'Удалить');
+    expect(find.text('Актуальный обед'), findsOneWidget);
+    expect(find.text('Расход уже был изменён'), findsOneWidget);
+    expect(find.text('Удалить расход'), findsNothing);
+    expect(deletes.single.url.queryParameters, {'version': '1'});
+    await _tapFormButton(tester, 'Я сверил данные');
+
+    await _tapFormButton(tester, 'Удалить расход');
+    await _tapFormButton(tester, 'Удалить');
+    expect(
+      find.text('Расход нельзя удалить, пока по нему открыт спор.'),
+      findsOneWidget,
+    );
+    expect(deletes[1].url.queryParameters, {'version': '2'});
+    expect(
+      deletes[1].headers['idempotency-key'],
+      isNot(deletes[0].headers['idempotency-key']),
+    );
+
+    await _tapFormButton(tester, 'Удалить расход');
+    await _tapFormButton(tester, 'Удалить');
+    await _tapFormButton(tester, 'Повторить удаление');
+    expect(deletes[3].url, deletes[2].url);
+    expect(
+      deletes[3].headers['idempotency-key'],
+      deletes[2].headers['idempotency-key'],
+    );
+    expect(find.text('Пока нет расходов'), findsOneWidget);
+    expect(listReads, 3);
+  });
+
+  for (final isAuthor in [true, false]) {
+    testWidgets('member sees management actions only as author ($isAuthor)', (
+      tester,
+    ) async {
+      final expense = {
+        ..._expense(),
+        'created_by': isAuthor ? testUser['id'] : _anna,
+      };
+      final session = testSession(store: MemoryTokenStore(initialTokens), (
+        request,
+      ) async {
+        return switch ((request.method, request.url.path)) {
+          ('GET', '/api/v1/users/me') => jsonResponse(200, testUser),
+          ('GET', '/api/v1/trips') => jsonResponse(200, [
+            {..._trip, 'role': 'member'},
+          ]),
+          ('GET', _membersPath) => _snapshot(_members),
+          ('GET', _expensesPath) => _snapshot([expense]),
+          ('GET', _expensePath) => jsonResponse(200, expense),
+          _ => fail('Unexpected request: ${request.method} ${request.url}'),
+        };
+      });
+      _setPhoneSize(tester);
+      addTearDown(session.dispose);
+      await session.restore();
+      await tester.pumpWidget(TravelApp(session: session));
+      await tester.pumpAndSettle();
+      await _tapFormButton(tester, MainTab.expenses.label);
+      await _tapFormButton(tester, _title);
+
+      final actions = isAuthor ? findsOneWidget : findsNothing;
+      expect(find.text('Редактировать расход'), actions);
+      expect(find.text('Удалить расход'), actions);
+      expect(find.text('Оспорить расход'), findsOneWidget);
+    });
+  }
+
   testWidgets(
     'reviews a conflict and then edits percentage shares from the list',
     (tester) async {
-      var listed = _expense();
+      _setPhoneSize(tester);
+      var listed = {..._expense(), 'created_by': testUser['id']};
       var listReads = 0;
       var detailReads = 0;
       final patches = <http.Request>[];
-      final client = MockClient((request) async {
+      final session = testSession(store: MemoryTokenStore(initialTokens), (
+        request,
+      ) async {
+        expect(
+          request.headers['authorization'],
+          'Bearer ${initialTokens.accessToken}',
+        );
         switch ((request.method, request.url.path)) {
+          case ('GET', '/api/v1/users/me'):
+            return jsonResponse(200, testUser);
+          case ('GET', '/api/v1/trips'):
+            return jsonResponse(200, [
+              {..._trip, 'role': 'member'},
+            ]);
           case ('GET', _membersPath):
             return _snapshot(_members);
           case ('GET', _expensesPath):
@@ -142,7 +286,11 @@ void main() {
             fail('Unexpected request: ${request.method} ${request.url}');
         }
       });
-      await _pumpExpenses(tester, client, currentUserId: _anna);
+      addTearDown(session.dispose);
+      await session.restore();
+      await tester.pumpWidget(TravelApp(session: session));
+      await tester.pumpAndSettle();
+      await _tapFormButton(tester, MainTab.expenses.label);
       await _tapFormButton(tester, _title);
       await _tapFormButton(tester, 'Редактировать расход');
       await _enterField(tester, 'Сумма', '120');

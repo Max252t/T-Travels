@@ -1,3 +1,5 @@
+import '../../disputes/domain/expense_dispute.dart';
+
 typedef ExpenseDetails = ({
   String title,
   int amountKopecks,
@@ -12,14 +14,6 @@ typedef ExpenseReceipt = ({
   String contentType,
   int sizeBytes,
   DateTime updatedAt,
-});
-typedef ExpenseDispute = ({
-  String id,
-  String expenseId,
-  String createdBy,
-  String reason,
-  DateTime createdAt,
-  DateTime? resolvedAt,
 });
 
 class Expense {

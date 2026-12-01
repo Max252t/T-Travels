@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../disputes/domain/expense_dispute.dart';
 import '../domain/expense.dart';
 import '../domain/expenses_repository.dart';
 
@@ -256,7 +257,6 @@ class HttpExpensesRepository implements ExpensesRepository {
     final json = value as Map<String, dynamic>;
     final receipt = json['receipt'] as Map<String, dynamic>?;
     final dispute = json['dispute'] as Map<String, dynamic>?;
-    final resolvedAt = dispute?['resolved_at'] as String?;
     return Expense(
       id: json['id'] as String,
       tripId: json['trip_id'] as String,
@@ -271,18 +271,7 @@ class HttpExpensesRepository implements ExpensesRepository {
               sizeBytes: receipt['size_bytes'] as int,
               updatedAt: DateTime.parse(receipt['updated_at'] as String),
             ),
-      dispute: dispute == null
-          ? null
-          : (
-              id: dispute['id'] as String,
-              expenseId: dispute['expense_id'] as String,
-              createdBy: dispute['created_by'] as String,
-              reason: dispute['reason'] as String,
-              createdAt: DateTime.parse(dispute['created_at'] as String),
-              resolvedAt: resolvedAt == null
-                  ? null
-                  : DateTime.parse(resolvedAt),
-            ),
+      dispute: dispute == null ? null : ExpenseDispute.fromJson(dispute),
       details: (
         title: json['title'] as String,
         amountKopecks: json['amount'] as int,

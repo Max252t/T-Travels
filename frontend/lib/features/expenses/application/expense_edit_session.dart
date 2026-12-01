@@ -16,6 +16,7 @@ class ExpenseEditSession {
   Expense? get expense => _expense;
   ExpenseEditConflict? get conflict => _conflict;
   ExpenseInput? get pendingEdit => _pending?.input;
+  bool get pendingDelete => _pending != null && _pending!.input == null;
   bool get canRetry => _pending != null && !_busy;
 
   Future<void> refresh() async {

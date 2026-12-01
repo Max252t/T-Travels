@@ -100,8 +100,8 @@ void main() {
       final current = expense.dispute!;
       expect(expense.amountKopecks, 160000);
       expect(expense.shares, [
-        (memberId: _authorId, amountKopecks: 70000),
-        (memberId: _otherId, amountKopecks: 90000),
+        (memberId: _authorId, amountKopecks: 70000, basisPoints: null),
+        (memberId: _otherId, amountKopecks: 90000, basisPoints: null),
       ]);
       expect(current.id, _disputeId);
       expect(current.authorId, _authorId);

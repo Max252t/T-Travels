@@ -40,14 +40,13 @@ void main() {
         sizeBytes: 123,
         updatedAt: DateTime.utc(2026, 12, 1),
       ));
-      expect(expense.dispute, (
-        id: 'dispute-1',
-        expenseId: 'expense-1',
-        createdBy: 'payer',
-        reason: 'Проверить сумму',
-        createdAt: DateTime.utc(2026, 12, 2),
-        resolvedAt: null,
-      ));
+      final dispute = expense.dispute!;
+      expect(dispute.id, 'dispute-1');
+      expect(dispute.expenseId, 'expense-1');
+      expect(dispute.authorId, 'payer');
+      expect(dispute.reason, 'Проверить сумму');
+      expect(dispute.createdAt, DateTime.utc(2026, 12, 2));
+      expect(dispute.isOpen, isTrue);
       expect(expense.canManage(userId: 'author', isOrganizer: false), isTrue);
       expect(expense.canManage(userId: 'payer', isOrganizer: true), isTrue);
       expect(expense.canManage(userId: 'payer', isOrganizer: false), isFalse);

@@ -25,7 +25,6 @@ class ExpensesScreen extends StatefulWidget {
     this.currentUserId,
     this.appBar,
     this.drafts,
-    this.currentUserId,
     this.isOrganizer = false,
   });
 
@@ -35,7 +34,6 @@ class ExpensesScreen extends StatefulWidget {
   final String? currentUserId;
   final PreferredSizeWidget? appBar;
   final ExpenseDraftStore? drafts;
-  final String? currentUserId;
   final bool isOrganizer;
 
   @override
@@ -188,9 +186,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             tripId: widget.tripId,
             expenseId: expenseId,
           ),
-          memberNames: _memberNames,
+          memberNames: _memberNames.value,
           currentUserId: userId,
-          backLabel: 'К расходам',
+          backLabel: 'К расходу',
         ),
       ),
     );
@@ -207,6 +205,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           currentUserId: widget.currentUserId,
           isOrganizer: widget.isOrganizer,
           onExpenseChanged: _expenseChanged,
+          onExpenseDeleted: () => _expenseDeleted(expense.id),
+          onOpenDispute: widget.currentUserId == null
+              ? null
+              : () => _openDispute(expense.id, widget.currentUserId!),
           unresolvedEdit: _unresolvedEdits[expense.id],
           onEditSessionChanged: (session) {
             if (session.canRetry || session.conflict != null) {
@@ -228,6 +230,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           if (item.id == expense.id) expense else item,
       ];
     });
+    unawaited(_reload());
+  }
+
+  void _expenseDeleted(String id) {
+    if (!mounted) return;
+    setState(
+      () => _expenses = _expenses.where((item) => item.id != id).toList(),
+    );
     unawaited(_reload());
   }
 
@@ -275,7 +285,6 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     itemBuilder: (context, index) {
       if (index == _expenses.length) return _buildListStatus();
       final expense = _expenses[index];
-      final userId = widget.currentUserId;
       return _ExpenseCard(
         key: ValueKey(expense.id),
         expense: expense,

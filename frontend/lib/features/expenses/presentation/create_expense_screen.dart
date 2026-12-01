@@ -193,8 +193,9 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     }
   }
 
-  void _retryMembers() =>
-      setState(() => _members = widget.repository.listMembers());
+  void _retryMembers() => setState(() {
+    _members = widget.repository.listMembers();
+  });
 
   @override
   Widget build(BuildContext context) => PopScope(
