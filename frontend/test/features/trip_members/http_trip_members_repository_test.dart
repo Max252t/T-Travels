@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:t_travels/features/trip_members/application/trip_members_controller.dart';
 import 'package:t_travels/features/trip_members/application/trip_membership_actions.dart';
 import 'package:t_travels/features/trip_members/data/http_trip_members_repository.dart';
 import 'package:t_travels/features/trip_members/domain/trip_member.dart';
@@ -108,6 +109,68 @@ void main() {
     expect(await repository.getAvatar(_avatar(null)), isNull);
     expect(requests, 1);
   });
+
+  test('refreshes the roster after a successful exclusion', () async {
+    final requests = <String>[];
+    final controller = TripMembersController(
+      HttpTripMembersRepository(
+        MockClient((request) async {
+          requests.add(request.method);
+          if (request.method == 'DELETE') {
+            expect(request.url.path, '$_tripPath/members/member');
+            expect(
+              request.headers['idempotency-key'],
+              matches(r'^[0-9a-f-]{36}$'),
+            );
+            return http.Response('', 204);
+          }
+          return requests.length == 1
+              ? _page([_member('owner'), _member('member')], '17')
+              : _page([_member('owner'), _member('new-member')], '18');
+        }),
+        _baseUri,
+        'trip',
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await controller.refresh();
+    await controller.removeMember('member');
+
+    expect(requests, ['GET', 'DELETE', 'GET']);
+    expect(controller.members?.map((member) => member.userId), [
+      'owner',
+      'new-member',
+    ]);
+  });
+
+  test(
+    'retains the remaining members when exclusion succeeds but refresh fails',
+    () async {
+      var count = 0;
+      final controller = TripMembersController(
+        HttpTripMembersRepository(
+          MockClient(
+            (request) async => switch (++count) {
+              1 => _page([_member('owner'), _member('member')], '17'),
+              2 => http.Response('', 204),
+              _ => http.Response('', 503),
+            },
+          ),
+          _baseUri,
+          'trip',
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.refresh();
+      await controller.removeMember('member');
+
+      expect(controller.members?.map((member) => member.userId), ['owner']);
+      expect(controller.loadFailed, isTrue);
+      expect(controller.changingMembership, isFalse);
+    },
+  );
 
   test('leave posts without a body and accepts 204', () async {
     final repository = HttpTripMembersRepository(
