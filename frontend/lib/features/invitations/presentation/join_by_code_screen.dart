@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +6,7 @@ import '../../../app/app_theme.dart';
 import '../../trips/presentation/trip_widgets.dart';
 import '../domain/trip_invitation.dart';
 import 'invitation_error_message.dart';
+import 'invitation_qr_scan_screen.dart';
 
 class JoinByCodeScreen extends StatefulWidget {
   const JoinByCodeScreen({super.key, required this.onJoin});
@@ -20,6 +22,26 @@ class _JoinByCodeScreenState extends State<JoinByCodeScreen> {
   final _focus = FocusNode();
   ({String? title, String message})? _error;
   bool _busy = false;
+
+  Future<void> _scan() async {
+    _focus.unfocus();
+    final result = await Navigator.of(context).push<InvitationQrScanResult>(
+      MaterialPageRoute(builder: (_) => const InvitationQrScanScreen()),
+    );
+    if (!mounted || result == null) return;
+    final code = result.code;
+    if (code == null) {
+      _editCode();
+      return;
+    }
+    setState(() {
+      _code.value = TextEditingValue(
+        text: code,
+        selection: TextSelection.collapsed(offset: code.length),
+      );
+      _error = null;
+    });
+  }
 
   @override
   void dispose() {
@@ -152,6 +174,15 @@ class _JoinByCodeScreenState extends State<JoinByCodeScreen> {
                 _busy ? 'Вступаем…' : (rejected ? 'Изменить код' : 'Вступить'),
               ),
             ),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                style: secondaryButtonStyle,
+                onPressed: _busy ? null : _scan,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Сканировать QR-код'),
+              ),
+            ],
           ],
         ),
       ),

@@ -11,15 +11,15 @@ class InvitationQrCamera extends StatelessWidget {
     required this.onCode,
     required this.onInvalidCode,
     required this.errorBuilder,
+    this.controller,
     this.scanWindow,
-    this.overlayBuilder,
   });
 
   final ValueChanged<String> onCode;
   final VoidCallback onInvalidCode;
   final Widget Function(BuildContext, InvitationQrCameraError) errorBuilder;
+  final MobileScannerController? controller;
   final Rect? scanWindow;
-  final LayoutWidgetBuilder? overlayBuilder;
 
   void _onDetect(BarcodeCapture capture) {
     var foundQr = false;
@@ -37,6 +37,7 @@ class InvitationQrCamera extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MobileScanner(
+    controller: controller,
     onDetect: _onDetect,
     errorBuilder: (context, error) => errorBuilder(
       context,
@@ -45,6 +46,5 @@ class InvitationQrCamera extends StatelessWidget {
           : InvitationQrCameraError.unavailable,
     ),
     scanWindow: scanWindow,
-    overlayBuilder: overlayBuilder,
   );
 }
