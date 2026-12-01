@@ -170,7 +170,12 @@ class _TripsScreenState extends State<TripsScreen> {
             'Пока нет поездок',
             style: text.headlineSmall?.copyWith(fontSize: 21),
           ),
-          Text('Создайте свою первую поездку.', style: text.bodySmall),
+          Text(
+            widget.onJoinByCode == null
+                ? 'Создайте свою первую поездку.'
+                : 'Создайте поездку или присоединитесь по коду приглашения.',
+            style: text.bodySmall,
+          ),
           _createActions(compact: true),
         ],
       ),

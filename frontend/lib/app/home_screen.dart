@@ -67,6 +67,15 @@ class _HomeScreenState extends State<HomeScreen> {
     final catalog = widget.catalog;
     final text = Theme.of(context).textTheme;
     final name = widget.userName.trim();
+    final showEmpty =
+        catalog.trips.isEmpty && !catalog.loading && !catalog.failed;
+    final createTrip = _HomeTripAction(
+      icon: const NavigationImage('add_trip', size: 27),
+      label: catalog.hasPendingCreation
+          ? 'Продолжить создание'
+          : 'Создать поездку',
+      onTap: () => catalog.openCreate(context),
+    );
     return SafeArea(
       bottom: false,
       child: RefreshIndicator(
@@ -195,40 +204,27 @@ class _HomeScreenState extends State<HomeScreen> {
                 _TripCarousel(catalog: catalog, onOpenTrip: widget.onOpenTrip),
               const SizedBox(height: 18),
             ],
-            Semantics(
-              button: true,
-              child: InkWell(
-                onTap: () => catalog.openCreate(context),
-                borderRadius: buttonRadius,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 6,
-                  children: [
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color(0xFFF3F5F5),
-                        borderRadius: BorderRadius.all(Radius.circular(21)),
+            if (showEmpty)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  Expanded(child: createTrip),
+                  Expanded(
+                    child: _HomeTripAction(
+                      icon: const Icon(
+                        Icons.tag,
+                        color: tripBlueText,
+                        size: 24,
                       ),
-                      child: SizedBox(
-                        height: 40,
-                        child: Center(
-                          child: NavigationImage('add_trip', size: 27),
-                        ),
-                      ),
+                      label: 'Вступить по коду',
+                      onTap: widget.onJoinByCode,
                     ),
-                    Text(
-                      catalog.hasPendingCreation
-                          ? 'Продолжить создание'
-                          : 'Создать поездку',
-                      textAlign: TextAlign.center,
-                      style: text.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+                  ),
+                ],
+              )
+            else
+              createTrip,
             if (catalog.hasPendingCreation)
               TextButton(
                 onPressed: () => catalog.openCreate(context, startOver: true),
@@ -243,7 +239,7 @@ class _HomeScreenState extends State<HomeScreen> {
             else if (catalog.trips.isEmpty)
               catalog.loading
                   ? const Center(child: CircularProgressIndicator())
-                  : _EmptyHome(onJoinByCode: widget.onJoinByCode),
+                  : const _EmptyHome(),
             if (catalog.trips.isNotEmpty) ...[
               ..._upcoming(catalog.trips),
               _recentUpdate(catalog.selected),
@@ -308,10 +304,48 @@ class _HomeScreenState extends State<HomeScreen> {
 TextStyle? _sectionStyle(BuildContext context) =>
     Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 19);
 
-class _EmptyHome extends StatelessWidget {
-  const _EmptyHome({required this.onJoinByCode});
+class _HomeTripAction extends StatelessWidget {
+  const _HomeTripAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
-  final VoidCallback onJoinByCode;
+  final Widget icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: buttonRadius,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          DecoratedBox(
+            decoration: const BoxDecoration(
+              color: Color(0xFFF3F5F5),
+              borderRadius: BorderRadius.all(Radius.circular(21)),
+            ),
+            child: SizedBox(height: 40, child: Center(child: icon)),
+          ),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(fontWeight: FontWeight.w400),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _EmptyHome extends StatelessWidget {
+  const _EmptyHome();
 
   @override
   Widget build(BuildContext context) => TripSurface(
@@ -328,14 +362,9 @@ class _EmptyHome extends StatelessWidget {
               ?.copyWith(fontSize: 22),
         ),
         Text(
-          'Создайте поездку, чтобы планировать путешествие и делить расходы.',
+          'Создайте поездку или присоединитесь к друзьям по коду.',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall,
-        ),
-        FilledButton(
-          style: secondaryButtonStyle,
-          onPressed: onJoinByCode,
-          child: const Text('Вступить по коду'),
         ),
       ],
     ),

@@ -72,6 +72,7 @@ void main() {
     final copy = find.widgetWithText(FilledButton, 'Скопировать код');
     await _tap(tester, copy);
     await _tap(tester, copy);
+    expect(find.text('Код скопирован'), findsOneWidget);
     expect(copies, [_code, _code]);
     expect(keys, [keys.first, keys.first]);
     expect(invitationsByKey, hasLength(1));
@@ -145,7 +146,8 @@ void main() {
     }, participant: true);
     expect(find.text('Анна'), findsOneWidget);
     expect(find.text('Пока нет поездок'), findsOneWidget);
-    await _tap(tester, find.widgetWithText(FilledButton, 'Вступить по коду'));
+    await _tap(tester, find.text('Вступить по коду'));
+    expect(find.text('Вход по приглашению'), findsOneWidget);
     await _tap(tester, find.text('Вставить'));
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -226,8 +228,12 @@ void main() {
           find.text('Код неверный или срок его действия истёк.'),
           findsOneWidget,
         );
+        expect(find.text('Приглашение не найдено'), findsOneWidget);
         expect(tester.widget<TextField>(code).controller!.text, value);
         expect(find.text('Мои поездки'), findsNothing);
+        await _tap(tester, find.widgetWithText(FilledButton, 'Изменить код'));
+        expect(tester.widget<TextField>(code).focusNode!.hasFocus, isTrue);
+        expect(find.text('Приглашение не найдено'), findsNothing);
       }
       expect(codes, [_code, _otherCode]);
       expect(keys.toSet(), hasLength(2));
