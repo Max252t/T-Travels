@@ -128,6 +128,12 @@ class TripCatalog extends ChangeNotifier {
     return refresh();
   }
 
+  Future<void> removeAndRefresh(String tripId) {
+    trips = trips.where((trip) => trip.id != tripId).toList();
+    if (_selectedId == tripId) _selectedId = trips.firstOrNull?.id;
+    return refresh();
+  }
+
   @override
   void dispose() {
     _disposed = true;
