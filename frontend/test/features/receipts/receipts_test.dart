@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
+import 'package:t_travels/app/api_scope.dart';
 import 'package:t_travels/features/auth/application/auth_session.dart';
 import 'package:t_travels/features/receipts/application/receipt_controller.dart';
 import 'package:t_travels/features/receipts/data/http_receipts_repository.dart';
@@ -13,13 +17,15 @@ import 'package:t_travels/features/receipts/data/receipt_photo_picker.dart';
 import 'package:t_travels/features/receipts/domain/expense_receipt.dart';
 import 'package:t_travels/features/receipts/domain/receipt_photo.dart';
 
+import 'package:t_travels/features/receipts/presentation/receipt_screen.dart';
+
 import '../../auth_test_support.dart';
 
 const _receiptPath = '/api/v1/trips/trip-1/expenses/expense-1/receipt';
 const _date = '2026-12-01T10:00:00Z';
 final _png = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8'
-  '/x8AAwMCAO+jRuoAAAAASUVORK5CYII=',
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGP4f1dX'
+  'QECAAYUCAFDfBqyNZs1rAAAAAElFTkSuQmCC',
 );
 
 void main() {
@@ -273,7 +279,181 @@ void main() {
       );
     },
   );
+  test('picker accepts a real JPEG by its bytes', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final bytes = base64Decode(
+      '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a'
+      'HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIy'
+      'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAADAAIDASIA'
+      'AhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQA'
+      'AAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3'
+      'ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWm'
+      'p6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEA'
+      'AwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSEx'
+      'BhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElK'
+      'U1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3'
+      'uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/ooo'
+      'oA//2Q==',
+    );
+    final receipt = await ReceiptPhotoPicker(
+      _Picker(XFile.fromData(bytes, name: 'picked.png')),
+    ).pick(ImageSource.gallery);
+    expect(receipt?.contentType, 'image/jpeg');
+    expect(receipt?.filename, 'receipt.jpg');
+    expect(receipt?.bytes, bytes);
+  });
+
+  testWidgets(
+    'previews, uploads, replaces and deletes from the receipt screen',
+    (tester) async {
+      final session = <String>[];
+      final changes = <ExpenseReceipt?>[];
+      final deleted = <String>[];
+      final failedResponse = Completer<http.Response>();
+      final transport = MockClient((request) async {
+        expect(request.url.path, _receiptPath);
+        if (request.method == 'GET') return http.Response.bytes(_png, 200);
+        if (request.method == 'DELETE') {
+          deleted.add(request.headers['idempotency-key']!);
+          if (deleted.length == 1) {
+            throw http.ClientException('Lost the response');
+          }
+          return noContent();
+        }
+        expect(request.method, 'POST');
+        final key = request.headers['idempotency-key']!;
+        session.add(key);
+        expect(await _multipartPhoto(request), _png);
+        if (session.length == 1) return failedResponse.future;
+        return jsonResponse(201, {
+          'content_type': 'image/png',
+          'size_bytes': _png.length,
+          'updated_at': _date,
+        });
+      });
+      addTearDown(transport.close);
+
+      await tester.pumpWidget(
+        ApiScope(
+          client: transport,
+          baseUri: testBaseUri,
+          child: MaterialApp(
+            home: ReceiptScreen(
+              tripId: 'trip-1',
+              expenseId: 'expense-1',
+              expenseTitle: 'Обед в Казани',
+              initialReceipt: null,
+              canEdit: true,
+              imagePicker: _Picker(XFile.fromData(_png, name: 'receipt.png')),
+              onChanged: changes.add,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Добавить чек'), findsOneWidget);
+      final save = find.text('Сохранить фото');
+      await _selectReceiptPhoto(tester);
+      expect(_image('Выбранное фото чека'), findsOneWidget);
+
+      await tester.tap(save);
+      await tester.pump();
+      expect(find.text('Загружаем фото…'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      failedResponse.completeError(http.ClientException('Lost the response'));
+      await tester.pumpAndSettle();
+      expect(find.text('Не удалось загрузить фото чека.'), findsOneWidget);
+      expect(_image('Выбранное фото чека'), findsOneWidget);
+      expect(changes, isEmpty);
+
+      await tester.tap(find.text('Повторить'));
+      await tester.pumpAndSettle();
+      expect(session, [session.first, session.first]);
+      expect(find.text('Фото чека добавлено'), findsOneWidget);
+      expect(changes.single?.sizeBytes, _png.length);
+
+      await tester.tap(find.text('Открыть чек'));
+      await tester.pumpAndSettle();
+      expect(find.text('Чек'), findsOneWidget);
+      expect(_image('Фото чека'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Действия с чеком'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Заменить фото'));
+      await tester.pumpAndSettle();
+      expect(find.text('Заменить чек'), findsOneWidget);
+      await _selectReceiptPhoto(tester);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(session.last, isNot(session.first));
+      expect(changes, hasLength(2));
+      expect(_image('Фото чека'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Действия с чеком'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Удалить фото'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Удалить'));
+      await tester.pumpAndSettle();
+      expect(find.text('Не удалось удалить фото чека.'), findsOneWidget);
+      await tester.tap(find.text('Повторить удаление'));
+      await tester.pumpAndSettle();
+      expect(deleted, [deleted.first, deleted.first]);
+      expect(changes.last, isNull);
+      expect(find.text('Прикрепить фото'), findsOneWidget);
+    },
+  );
+
+  testWidgets('displays the receipt without edit actions for a viewer', (
+    tester,
+  ) async {
+    final transport = MockClient((request) async {
+      expect(request.url.path, _receiptPath);
+      expect(request.method, 'GET');
+      return http.Response.bytes(_png, 200);
+    });
+    addTearDown(transport.close);
+    await tester.pumpWidget(
+      ApiScope(
+        client: transport,
+        baseUri: testBaseUri,
+        child: MaterialApp(
+          home: ReceiptScreen(
+            tripId: 'trip-1',
+            expenseId: 'expense-1',
+            initialReceipt: (
+              contentType: 'image/png',
+              sizeBytes: _png.length,
+              updatedAt: DateTime.parse(_date),
+            ),
+            canEdit: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Чек'), findsOneWidget);
+    expect(_image('Фото чека'), findsOneWidget);
+    expect(find.byTooltip('Действия с чеком'), findsNothing);
+    expect(find.text('Прикрепить фото'), findsNothing);
+  });
 }
+
+Future<void> _selectReceiptPhoto(WidgetTester tester) async {
+  final save = find.text('Сохранить фото');
+  await tester.runAsync(() async {
+    await tester.tap(find.text('Прикрепить фото'));
+    for (var attempt = 0; attempt < 100 && save.evaluate().isEmpty; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await tester.pump();
+    }
+  });
+  expect(save, findsOneWidget);
+}
+
+Finder _image(String label) => find.byWidgetPredicate(
+  (widget) => widget is Image && widget.semanticLabel == label,
+  skipOffstage: false,
+);
 
 HttpReceiptsRepository _repository(http.Client client) =>
     HttpReceiptsRepository(
