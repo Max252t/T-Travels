@@ -119,7 +119,16 @@ class ExpenseEditSession {
   }
 
   Future<void> _readLatest(String expenseId) async {
-    _expense = await _repository.getExpense(expenseId);
+    try {
+      _expense = await _repository.getExpense(expenseId);
+    } on ExpenseRequestFailure catch (failure) {
+      if (!_awaitingRefresh ||
+          failure.statusCode != 404 ||
+          failure.code != 'EXPENSE_NOT_FOUND') {
+        rethrow;
+      }
+      _expense = null;
+    }
     _awaitingRefresh = false;
   }
 

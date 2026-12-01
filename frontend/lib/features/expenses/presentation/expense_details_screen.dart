@@ -71,9 +71,18 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
     );
     if (!mounted) return;
     widget.onEditSessionChanged(session);
+    if (session.expense == null) {
+      _returnAfterRemoval();
+      return;
+    }
     if (changed == null) return;
     setState(() {});
     widget.onExpenseChanged(changed);
+  }
+
+  void _returnAfterRemoval() {
+    widget.onExpenseDeleted();
+    Navigator.of(context).pop();
   }
 
   Future<void> _openDispute() async {
@@ -145,8 +154,7 @@ class _ExpenseDetailsScreenState extends State<ExpenseDetailsScreen> {
       await action();
       if (!mounted) return;
       if (session.expense == null) {
-        widget.onExpenseDeleted();
-        Navigator.of(context).pop();
+        _returnAfterRemoval();
       }
     } on ExpenseRequestFailure catch (failure) {
       if (mounted) {

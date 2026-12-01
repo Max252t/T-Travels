@@ -335,97 +335,116 @@ void main() {
     },
   );
 
-  testWidgets(
-    'replays an edit after switching tabs and only retries its read',
-    (tester) async {
-      _setPhoneSize(tester);
-      var listed = _expense();
-      late Map<String, Object?> originalResult;
-      var detailReads = 0;
-      final patches = <http.Request>[];
-      final session = testSession(store: MemoryTokenStore(initialTokens), (
-        request,
-      ) async {
-        switch ((request.method, request.url.path)) {
-          case ('GET', '/api/v1/users/me'):
-            return jsonResponse(200, testUser);
-          case ('GET', '/api/v1/trips'):
-            return jsonResponse(200, [_trip]);
-          case ('GET', '/api/v1/notifications'):
-            return jsonResponse(200, []);
-          case ('GET', _membersPath):
-            return _snapshot(_members);
-          case ('GET', _expensesPath):
-            return _snapshot([listed]);
-          case ('GET', _expensePath):
-            if (++detailReads == 3) throw http.ClientException('read lost');
-            return jsonResponse(200, listed);
-          case ('PATCH', _expensePath):
-            patches.add(request);
-            if (patches.length == 1) {
-              originalResult = {
-                ...listed,
-                'version': 2,
-                'amount': 12000,
-                'participants': [
-                  for (final id in [_ira, _anna, _vera])
-                    {'user_id': id, 'amount': 4000},
-                ],
-              };
-              listed = originalResult;
-              throw http.ClientException('response lost');
-            }
-            return jsonResponse(200, originalResult);
-          default:
-            fail('Unexpected request: ${request.method} ${request.url}');
+  for (final removedBeforeRetry in [false, true]) {
+    testWidgets(
+      removedBeforeRetry
+          ? 'returns to a refreshed list when the edited expense has been deleted'
+          : 'replays an edit after switching tabs and only retries its read',
+      (tester) async {
+        _setPhoneSize(tester);
+        var listed = _expense();
+        late Map<String, Object?> originalResult;
+        var detailReads = 0;
+        var listReads = 0;
+        var removed = false;
+        final patches = <http.Request>[];
+        final session = testSession(store: MemoryTokenStore(initialTokens), (
+          request,
+        ) async {
+          switch ((request.method, request.url.path)) {
+            case ('GET', '/api/v1/users/me'):
+              return jsonResponse(200, testUser);
+            case ('GET', '/api/v1/trips'):
+              return jsonResponse(200, [_trip]);
+            case ('GET', '/api/v1/notifications'):
+              return jsonResponse(200, []);
+            case ('GET', _membersPath):
+              return _snapshot(_members);
+            case ('GET', _expensesPath):
+              listReads++;
+              return _snapshot([if (!removed) listed]);
+            case ('GET', _expensePath):
+              if (++detailReads == 3) throw http.ClientException('read lost');
+              if (removed) return errorResponse(404, 'EXPENSE_NOT_FOUND');
+              return jsonResponse(200, listed);
+            case ('PATCH', _expensePath):
+              patches.add(request);
+              if (patches.length == 1) {
+                originalResult = {
+                  ...listed,
+                  'version': 2,
+                  'amount': 12000,
+                  'participants': [
+                    for (final id in [_ira, _anna, _vera])
+                      {'user_id': id, 'amount': 4000},
+                  ],
+                };
+                listed = originalResult;
+                throw http.ClientException('response lost');
+              }
+              return jsonResponse(200, originalResult);
+            default:
+              fail('Unexpected request: ${request.method} ${request.url}');
+          }
+        });
+        addTearDown(session.dispose);
+        await session.restore();
+        await tester.pumpWidget(TravelApp(session: session));
+        await tester.pumpAndSettle();
+        await _tapFormButton(tester, MainTab.expenses.label);
+        await _tapFormButton(tester, _title);
+        await _tapFormButton(tester, 'Редактировать расход');
+        await _enterField(tester, 'Сумма', '120');
+        await _tapFormButton(tester, 'Сохранить правку');
+        expect(find.text('Повторить сохранение'), findsOneWidget);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await _tapFormButton(tester, 'К расходам');
+        await _tapFormButton(tester, MainTab.home.label);
+        listed = {...listed, 'version': 3, 'title': 'Актуальный обед'};
+
+        await _tapFormButton(tester, MainTab.expenses.label);
+        await _tapFormButton(tester, 'Актуальный обед');
+        expect(detailReads, 2);
+        await _tapFormButton(tester, 'Редактировать расход');
+        await _tapFormButton(tester, 'Повторить сохранение');
+
+        expect(patches, hasLength(2));
+        expect(jsonDecode(patches.first.body), {'version': 1, 'amount': 12000});
+        expect(patches.last.body, patches.first.body);
+        expect(
+          patches.last.headers['idempotency-key'],
+          patches.first.headers['idempotency-key'],
+        );
+        expect(detailReads, 3);
+        expect(
+          find.text(
+            'Правка сохранена. Не удалось загрузить актуальный расход.',
+          ),
+          findsOneWidget,
+        );
+
+        final readsBeforeRetry = listReads;
+        removed = removedBeforeRetry;
+        await _tapFormButton(tester, 'Повторить загрузку');
+        expect(detailReads, 4);
+        expect(patches, hasLength(2));
+        if (removed) {
+          expect(listReads, readsBeforeRetry + 1);
+          expect(find.text('Пока нет расходов'), findsOneWidget);
+          expect(find.text('Актуальный обед'), findsNothing);
+          expect(find.text('Повторить загрузку'), findsNothing);
+          return;
         }
-      });
-      addTearDown(session.dispose);
-      await session.restore();
-      await tester.pumpWidget(TravelApp(session: session));
-      await tester.pumpAndSettle();
-      await _tapFormButton(tester, MainTab.expenses.label);
-      await _tapFormButton(tester, _title);
-      await _tapFormButton(tester, 'Редактировать расход');
-      await _enterField(tester, 'Сумма', '120');
-      await _tapFormButton(tester, 'Сохранить правку');
-      expect(find.text('Повторить сохранение'), findsOneWidget);
-
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-      await _tapFormButton(tester, 'К расходам');
-      await _tapFormButton(tester, MainTab.home.label);
-      listed = {...listed, 'version': 3, 'title': 'Актуальный обед'};
-
-      await _tapFormButton(tester, MainTab.expenses.label);
-      await _tapFormButton(tester, 'Актуальный обед');
-      expect(detailReads, 2);
-      await _tapFormButton(tester, 'Редактировать расход');
-      await _tapFormButton(tester, 'Повторить сохранение');
-
-      expect(patches, hasLength(2));
-      expect(jsonDecode(patches.first.body), {'version': 1, 'amount': 12000});
-      expect(patches.last.body, patches.first.body);
-      expect(
-        patches.last.headers['idempotency-key'],
-        patches.first.headers['idempotency-key'],
-      );
-      expect(detailReads, 3);
-      expect(
-        find.text('Правка сохранена. Не удалось загрузить актуальный расход.'),
-        findsOneWidget,
-      );
-
-      await _tapFormButton(tester, 'Повторить загрузку');
-      expect(detailReads, 4);
-      expect(patches, hasLength(2));
-      expect(find.text('Актуальный обед'), findsOneWidget);
-      expect(find.text(_title), findsNothing);
-      await _tapFormButton(tester, 'К расходам');
-      expect(find.text('Актуальный обед'), findsOneWidget);
-      expect(_share('Вера', '40'), findsOneWidget);
-    },
-  );
+        expect(find.text('Актуальный обед'), findsOneWidget);
+        expect(find.text(_title), findsNothing);
+        await _tapFormButton(tester, 'К расходам');
+        expect(find.text('Актуальный обед'), findsOneWidget);
+        expect(_share('Вера', '40'), findsOneWidget);
+      },
+    );
+  }
 
   testWidgets(
     'adds 100 rubles for three and displays server shares via the trip card',
