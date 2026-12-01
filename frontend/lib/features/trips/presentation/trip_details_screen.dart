@@ -169,6 +169,7 @@ class _TripDetails extends StatelessWidget {
                   ),
                   tripId: trip.id,
                   tripName: details.name,
+                  isOrganizer: trip.role == 'owner',
                   currentUserId: currentUserId,
                   drafts: financeDrafts?.expenses,
                 ),

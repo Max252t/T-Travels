@@ -8,6 +8,18 @@ class ExpenseDispute {
     required this.resolvedAt,
   });
 
+  factory ExpenseDispute.fromJson(Map<String, dynamic> dispute) {
+    final resolvedAt = dispute['resolved_at'] as String?;
+    return ExpenseDispute(
+      id: dispute['id'] as String,
+      expenseId: dispute['expense_id'] as String,
+      authorId: dispute['created_by'] as String,
+      reason: dispute['reason'] as String,
+      createdAt: DateTime.parse(dispute['created_at'] as String),
+      resolvedAt: resolvedAt == null ? null : DateTime.parse(resolvedAt),
+    );
+  }
+
   final String id;
   final String expenseId;
   final String authorId;

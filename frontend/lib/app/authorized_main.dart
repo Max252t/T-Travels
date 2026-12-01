@@ -230,6 +230,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
         tripId: trip.id,
         tripName: trip.details.name,
         currentUserId: widget.user.id,
+        isOrganizer: trip.role == 'owner',
         appBar: header,
         drafts: _draftsFor(trip.id).expenses,
       ),

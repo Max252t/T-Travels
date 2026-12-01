@@ -41,6 +41,10 @@ void main() {
     };
     final expense = {
       'id': _expenseId,
+      'trip_id': _tripId,
+      'created_by': userId,
+      'version': 1,
+      'split_type': 'equal',
       'title': _expenseTitle,
       'amount': 10000,
       'date': '2027-03-02',
@@ -113,19 +117,22 @@ void main() {
 
     await _tapTab(tester, MainTab.expenses);
     await _tap(tester, find.text(_expenseTitle));
+    await _tap(tester, find.text('Оспорить расход'));
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Причина'),
       _reason,
     );
     await _tap(tester, find.text('Открыть спор'));
     expect(find.text('Расход оспорен'), findsOneWidget);
-    await _tap(tester, find.text('К расходам'));
+    await _tap(tester, find.text('К расходу'));
     expect(listReads, 2);
+    await _tap(tester, find.text('К расходам'));
 
     await _tapTab(tester, MainTab.trips);
     await _tap(tester, find.text(_tripName));
     await _tap(tester, find.text('Расходы'));
     await _tap(tester, find.text(_expenseTitle));
+    await _tap(tester, find.text('Открытый спор'));
     await _tap(tester, find.text('Принять решение'));
     await _tap(tester, find.text('Закрыть спор'));
     expect(find.text('Спор закрыт'), findsOneWidget);
