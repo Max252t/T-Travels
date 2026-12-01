@@ -7,6 +7,8 @@ import 'package:t_travels/features/invitations/domain/trip_invitation.dart';
 import 'package:t_travels/features/invitations/presentation/invitation_qr_camera.dart';
 import 'package:t_travels/features/invitations/presentation/invitation_qr_code.dart';
 
+import 'invitation_test_camera.dart';
+
 const _code = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 void main() {
@@ -53,75 +55,61 @@ void main() {
   testWidgets(
     'reports invalid QR, ignores other formats and forwards valid QR',
     (tester) async {
+      final camera = InvitationTestCamera();
       final codes = <String>[];
       var invalid = 0;
-      final camera = InvitationQrCamera(
-        onCode: codes.add,
-        onInvalidCode: () => invalid++,
-        errorBuilder: (_, _) => const SizedBox.shrink(),
-      );
-      await tester.pumpWidget(const MaterialApp(home: Placeholder()));
-      // Read the callbacks without mounting the native camera.
-      final context = tester.element(find.byType(Placeholder));
-      final scanner = camera.build(context) as MobileScanner;
-      scanner.onDetect!(
-        const BarcodeCapture(
-          barcodes: [Barcode(format: BarcodeFormat.code128, rawValue: _code)],
+      await tester.pumpWidget(
+        MaterialApp(
+          home: InvitationQrCamera(
+            onCode: codes.add,
+            onInvalidCode: () => invalid++,
+            errorBuilder: (_, error) => fail('Unexpected camera error: $error'),
+          ),
         ),
       );
+      await tester.pumpAndSettle();
+      camera.detect(const [
+        Barcode(format: BarcodeFormat.code128, rawValue: _code),
+      ]);
+      await tester.pump();
       expect(invalid, 0);
       expect(codes, isEmpty);
-      scanner.onDetect!(
-        const BarcodeCapture(
-          barcodes: [
-            Barcode(format: BarcodeFormat.qrCode, rawValue: 'INVALID'),
-          ],
-        ),
-      );
+      camera.detect(const [
+        Barcode(format: BarcodeFormat.qrCode, rawValue: 'INVALID'),
+      ]);
+      await tester.pump();
       expect(invalid, 1);
       expect(codes, isEmpty);
-      scanner.onDetect!(
-        const BarcodeCapture(
-          barcodes: [
-            Barcode(format: BarcodeFormat.qrCode, rawValue: 'INVALID'),
-            Barcode(format: BarcodeFormat.qrCode, rawValue: _code),
-          ],
-        ),
-      );
+      camera.detect(const [
+        Barcode(format: BarcodeFormat.qrCode, rawValue: 'INVALID'),
+        Barcode(format: BarcodeFormat.qrCode, rawValue: _code),
+      ]);
+      await tester.pump();
       expect(invalid, 1);
       expect(codes, [_code]);
     },
   );
 
-  testWidgets('distinguishes camera permission denial from camera errors', (
-    tester,
-  ) async {
-    InvitationQrCameraError? reported;
-    final camera = InvitationQrCamera(
-      onCode: (_) => fail('Camera errors must not return a code'),
-      onInvalidCode: () =>
-          fail('Camera errors must not be reported as QR codes'),
-      errorBuilder: (_, error) {
-        reported = error;
-        return const SizedBox.shrink();
-      },
-    );
-    await tester.pumpWidget(const MaterialApp(home: Placeholder()));
-    final context = tester.element(find.byType(Placeholder));
-    final scanner = camera.build(context) as MobileScanner;
-    scanner.errorBuilder!(
-      context,
-      const MobileScannerException(
-        errorCode: MobileScannerErrorCode.permissionDenied,
-      ),
-    );
-    expect(reported, InvitationQrCameraError.permissionDenied);
-    scanner.errorBuilder!(
-      context,
-      const MobileScannerException(
-        errorCode: MobileScannerErrorCode.genericError,
-      ),
-    );
-    expect(reported, InvitationQrCameraError.unavailable);
-  });
+  const cameraErrors = {
+    MobileScannerErrorCode.permissionDenied:
+        InvitationQrCameraError.permissionDenied,
+    MobileScannerErrorCode.genericError: InvitationQrCameraError.unavailable,
+  };
+  for (final entry in cameraErrors.entries) {
+    testWidgets('forwards camera error ${entry.key.name}', (tester) async {
+      InvitationTestCamera(error: entry.key);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: InvitationQrCamera(
+            onCode: (_) => fail('Camera errors must not return a code'),
+            onInvalidCode: () =>
+                fail('Camera errors must not be reported as QR codes'),
+            errorBuilder: (_, error) => Text(error.name),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value.name), findsOneWidget);
+    });
+  }
 }
