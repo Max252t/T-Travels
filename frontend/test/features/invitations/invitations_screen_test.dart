@@ -230,6 +230,72 @@ void main() {
   );
 
   testWidgets(
+    'A late join adds the new trip and keeps the trip selected after closing the form',
+    (tester) async {
+      const selectedId = 'aa86b235-3188-4b2c-9262-532a979ed4b1';
+      const selectedName = 'Выбранная поездка';
+      final selected = {..._trip(), 'id': selectedId, 'name': selectedName};
+      final initial = {
+        ..._trip(),
+        'id': '53f6d2e7-824e-4323-9902-c06b805021df',
+        'name': 'Первая поездка',
+      };
+      final response = Completer<http.Response>();
+      var joined = false;
+      var listReads = 0;
+      await _openApp(tester, (request) async {
+        switch ((request.method, request.url.path)) {
+          case ('GET', _trips):
+            listReads++;
+            return jsonResponse(200, [if (joined) _trip(), initial, selected]);
+          case ('GET', '/api/v1/notifications'):
+            return jsonResponse(200, []);
+          case ('POST', _join):
+            return response.future;
+          case ('GET', final path)
+              when path.endsWith('/expenses') || path.endsWith('/members'):
+            final empty = jsonResponse(200, []);
+            return http.Response.bytes(
+              empty.bodyBytes,
+              200,
+              headers: {...empty.headers, 'x-snapshot-revision': '1'},
+            );
+          default:
+            fail('Unexpected request ${request.method} ${request.url}');
+        }
+      }, participant: true);
+
+      await _tapTab(tester, MainTab.trips);
+      await _tap(tester, find.widgetWithText(FilledButton, 'Вступить по коду'));
+      await tester.enterText(find.byType(TextField), _code);
+      await _tap(tester, find.widgetWithText(FilledButton, 'Вступить'));
+      expect(find.text('Вступаем…'), findsOneWidget);
+      await _tap(tester, find.byType(BackButton));
+
+      final selector = find.byKey(const Key('trip-selector'));
+      await _tapTab(tester, MainTab.expenses);
+      await _tap(tester, selector);
+      await _tap(tester, find.widgetWithText(ListTile, selectedName));
+      final selectedInHeader = find.descendant(
+        of: selector,
+        matching: find.text(selectedName),
+      );
+      expect(selectedInHeader, findsOneWidget);
+
+      joined = true;
+      response.complete(jsonResponse(200, _trip()));
+      await tester.pumpAndSettle();
+      expect(listReads, 2);
+      expect(selectedInHeader, findsOneWidget);
+
+      await _tap(tester, selector);
+      final joinedTile = find.widgetWithText(ListTile, _name);
+      expect(joinedTile, findsOneWidget);
+      expect(tester.widget<ListTile>(joinedTile).selected, isFalse);
+    },
+  );
+
+  testWidgets(
     'Invalid or expired codes keep the form open and new codes get new keys',
     (tester) async {
       final keys = <String>[];

@@ -82,13 +82,22 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
     );
   }
 
-  Future<void> _openJoinByCode() => Navigator.of(context).push<void>(
-    MaterialPageRoute(builder: (_) => JoinByCodeScreen(onJoin: _joinByCode)),
-  );
+  Future<void> _openJoinByCode() {
+    late final MaterialPageRoute<void> route;
+    route = MaterialPageRoute(
+      builder: (_) =>
+          JoinByCodeScreen(onJoin: (code) => _joinByCode(code, route)),
+    );
+    return Navigator.of(context).push(route);
+  }
 
-  Future<void> _joinByCode(String code) async {
+  Future<void> _joinByCode(String code, Route<void> route) async {
     final trip = await _invitations.join(code);
-    if (mounted) unawaited(_catalog!.selectAndRefresh(trip));
+    if (!mounted) return;
+    final catalog = _catalog!;
+    unawaited(
+      route.isCurrent ? catalog.selectAndRefresh(trip) : catalog.refresh(),
+    );
   }
 
   Future<void> _openNotifications() => Navigator.of(context).push<void>(
