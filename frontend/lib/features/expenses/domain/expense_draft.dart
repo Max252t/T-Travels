@@ -9,7 +9,7 @@ class ExpenseDraftStore {
 }
 
 class ExpenseDraft {
-  final _keys = <(ExpenseDetails, ExpenseSplitType, String), String>{};
+  final _keys = <(ExpenseDetails, ExpenseSplitType, String, String?), String>{};
   ExpenseInput? _lastInput;
 
   ExpenseInput? get lastInput => _lastInput;
@@ -20,6 +20,7 @@ class ExpenseDraft {
       input.details,
       input.splitType,
       jsonEncode(input.shares),
+      input.description,
     ), const Uuid().v4);
   }
 }
