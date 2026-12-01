@@ -12,6 +12,8 @@ import '../../settlements/presentation/settlements_screen.dart';
 import '../../trip_management/domain/trip_management_repository.dart';
 import '../../trip_management/presentation/trip_budget_screen.dart';
 import '../../trip_management/presentation/trip_cover_screen.dart';
+import '../../trip_members/presentation/open_trip_members.dart';
+import '../../trip_members/presentation/trip_members_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trip_finance_drafts.dart';
 import '../domain/trips_repository.dart';
@@ -172,6 +174,27 @@ class _TripDetails extends StatelessWidget {
   final VoidCallback onRemoveCover;
   final VoidCallback onExpensesClosed;
 
+  Future<void> _openMembers(BuildContext context, String userId) async {
+    final result = await openTripMembers(
+      context,
+      trip: trip,
+      currentUserId: userId,
+      financeDrafts: financeDrafts,
+      onInvite: invitations == null ? null : _openInvite,
+    );
+    if (context.mounted && result == TripMembersResult.left) {
+      Navigator.pop(context, result);
+    }
+  }
+
+  Future<void> _openInvite(BuildContext context) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) =>
+              InviteByCodeScreen(repository: invitations!, tripId: trip.id),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final details = trip.details;
@@ -267,6 +290,19 @@ class _TripDetails extends StatelessWidget {
               ],
             ),
           ),
+        if (currentUserId case final userId?)
+          TripSurface(
+            padding: const EdgeInsets.all(14),
+            onTap: () => _openMembers(context, userId),
+            child: Row(
+              spacing: 12,
+              children: [
+                const Icon(Icons.people_outline),
+                Expanded(child: Text('Участники', style: text.labelLarge)),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+          ),
         FilledButton.tonalIcon(
           style: secondaryButtonStyle,
           onPressed: () async {
@@ -334,14 +370,9 @@ class _TripDetails extends StatelessWidget {
             ),
           ),
         ),
-        if (invitations case final repository? when trip.role == 'owner')
+        if (invitations != null && trip.role == 'owner')
           FilledButton(
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) =>
-                    InviteByCodeScreen(repository: repository, tripId: trip.id),
-              ),
-            ),
+            onPressed: () => _openInvite(context),
             child: const Text('Пригласить по коду'),
           ),
       ],

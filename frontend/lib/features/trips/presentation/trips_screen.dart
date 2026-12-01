@@ -5,6 +5,7 @@ import '../../../app/api_scope.dart';
 import '../../../app/app_theme.dart';
 import '../../notifications/data/http_notifications_repository.dart';
 import '../../notifications/presentation/notifications_screen.dart';
+import '../../trip_members/presentation/trip_members_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trips_repository.dart';
 import 'trip_catalog.dart';
@@ -80,9 +81,9 @@ class _TripsScreenState extends State<TripsScreen> {
     );
   }
 
-  void _openTrip(Trip trip) {
+  Future<void> _openTrip(Trip trip) async {
     _catalog.select(trip);
-    Navigator.of(context).push<void>(
+    final result = await Navigator.of(context).push<TripMembersResult>(
       MaterialPageRoute(
         builder: (_) => TripDetailsScreen(
           repository: widget.repository,
@@ -91,6 +92,9 @@ class _TripsScreenState extends State<TripsScreen> {
         ),
       ),
     );
+    if (mounted && result == TripMembersResult.left) {
+      await _catalog.removeAndRefresh(trip.id);
+    }
   }
 
   @override
