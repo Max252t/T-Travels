@@ -47,21 +47,10 @@ class HttpDisputesRepository implements DisputesRepository {
           (
             memberId: share['user_id'] as String,
             amountKopecks: share['amount'] as int,
+            basisPoints: share['basis_points'] as int?,
           ),
       ],
-      dispute: dispute == null ? null : _readDispute(dispute),
-    );
-  }
-
-  static ExpenseDispute _readDispute(Map<String, dynamic> dispute) {
-    final resolvedAt = dispute['resolved_at'] as String?;
-    return ExpenseDispute(
-      id: dispute['id'] as String,
-      expenseId: dispute['expense_id'] as String,
-      authorId: dispute['created_by'] as String,
-      reason: dispute['reason'] as String,
-      createdAt: DateTime.parse(dispute['created_at'] as String),
-      resolvedAt: resolvedAt == null ? null : DateTime.parse(resolvedAt),
+      dispute: dispute == null ? null : ExpenseDispute.fromJson(dispute),
     );
   }
 
@@ -100,7 +89,9 @@ class HttpDisputesRepository implements DisputesRepository {
       title: current.title,
       amountKopecks: current.amountKopecks,
       shares: current.shares,
-      dispute: _readDispute(_decode(response) as Map<String, dynamic>),
+      dispute: ExpenseDispute.fromJson(
+        _decode(response) as Map<String, dynamic>,
+      ),
     );
   }
 

@@ -1,4 +1,4 @@
-import '../../expenses/domain/expense_draft.dart';
+import '../../expenses/application/expense_draft_store.dart';
 import '../../settlements/domain/settlement_draft.dart';
 
 class TripFinanceDrafts {
