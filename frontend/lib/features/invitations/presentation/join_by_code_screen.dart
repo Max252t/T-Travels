@@ -3,14 +3,13 @@ import 'package:flutter/services.dart';
 
 import '../../../app/app_theme.dart';
 import '../../trips/presentation/trip_widgets.dart';
-import '../data/invitations_repository.dart';
 import '../domain/trip_invitation.dart';
 import 'invitation_error_message.dart';
 
 class JoinByCodeScreen extends StatefulWidget {
-  const JoinByCodeScreen({super.key, required this.repository});
+  const JoinByCodeScreen({super.key, required this.onJoin});
 
-  final InvitationsRepository repository;
+  final Future<void> Function(String code) onJoin;
 
   @override
   State<JoinByCodeScreen> createState() => _JoinByCodeScreenState();
@@ -66,9 +65,9 @@ class _JoinByCodeScreenState extends State<JoinByCodeScreen> {
       _error = null;
     });
     try {
-      final trip = await widget.repository.join(_code.text);
+      await widget.onJoin(_code.text);
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop(trip);
+        Navigator.of(context).pop();
       }
     } on InvitationFailure catch (error) {
       if (mounted) {

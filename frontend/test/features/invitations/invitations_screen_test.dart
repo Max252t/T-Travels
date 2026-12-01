@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -187,6 +188,46 @@ void main() {
     expect(find.text('Участник'), findsOneWidget);
     expect(find.text('Пригласить по коду'), findsNothing);
   });
+
+  testWidgets(
+    'A successful join refreshes the catalog after leaving the form',
+    (tester) async {
+      final joinResponse = Completer<http.Response>();
+      var joined = false;
+      var joinRequests = 0;
+      var listReads = 0;
+      await _openApp(tester, (request) async {
+        switch ((request.method, request.url.path)) {
+          case ('GET', _trips):
+            listReads++;
+            return jsonResponse(200, [if (joined) _trip()]);
+          case ('GET', '/api/v1/notifications'):
+            return jsonResponse(200, []);
+          case ('POST', _join):
+            joinRequests++;
+            return joinResponse.future;
+          default:
+            fail('Unexpected request ${request.method} ${request.url}');
+        }
+      }, participant: true);
+
+      await _tap(tester, find.text('Вступить по коду'));
+      await tester.enterText(find.byType(TextField), _code);
+      await _tap(tester, find.widgetWithText(FilledButton, 'Вступить'));
+      expect(joinRequests, 1);
+      expect(find.text('Вступаем…'), findsOneWidget);
+
+      await _tap(tester, find.byType(BackButton));
+      expect(find.text('Пока нет поездок'), findsOneWidget);
+      expect(listReads, 1);
+
+      joined = true;
+      joinResponse.complete(jsonResponse(200, _trip()));
+      await tester.pumpAndSettle();
+      expect(listReads, 2);
+      expect(find.text(_name), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Invalid or expired codes keep the form open and new codes get new keys',

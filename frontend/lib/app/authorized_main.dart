@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../features/auth/domain/auth_models.dart';
@@ -80,14 +82,13 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
     );
   }
 
-  Future<void> _joinByCode() async {
-    final trip = await Navigator.of(context).push<Trip>(
-      MaterialPageRoute(
-        builder: (_) => JoinByCodeScreen(repository: _invitations),
-      ),
-    );
-    if (!mounted || trip == null) return;
-    await _catalog!.selectAndRefresh(trip);
+  Future<void> _openJoinByCode() => Navigator.of(context).push<void>(
+    MaterialPageRoute(builder: (_) => JoinByCodeScreen(onJoin: _joinByCode)),
+  );
+
+  Future<void> _joinByCode(String code) async {
+    final trip = await _invitations.join(code);
+    if (mounted) unawaited(_catalog!.selectAndRefresh(trip));
   }
 
   Future<void> _openNotifications() => Navigator.of(context).push<void>(
@@ -121,7 +122,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
               onOpenNotifications: _openNotifications,
               onSignOut: widget.onSignOut,
               onOpenTrip: _openTrip,
-              onJoinByCode: _joinByCode,
+              onJoinByCode: _openJoinByCode,
               onOpenTrips: () => _openTab(MainTab.trips),
             ),
             MainTab.trips => TripsScreen(
@@ -131,7 +132,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
               onSignOut: widget.onSignOut,
               onNotifications: _openNotifications,
               onOpenTrip: _openTrip,
-              onJoinByCode: _joinByCode,
+              onJoinByCode: _openJoinByCode,
             ),
             _ => _buildTripSection(catalog),
           },
