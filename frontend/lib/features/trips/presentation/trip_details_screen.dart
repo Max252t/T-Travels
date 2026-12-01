@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../app/api_scope.dart';
 import '../../../app/app_theme.dart';
@@ -8,9 +9,13 @@ import '../../invitations/data/invitations_repository.dart';
 import '../../invitations/presentation/invite_by_code_screen.dart';
 import '../../settlements/data/http_settlements_repository.dart';
 import '../../settlements/presentation/settlements_screen.dart';
+import '../../trip_management/domain/trip_management_repository.dart';
+import '../../trip_management/presentation/trip_budget_screen.dart';
+import '../../trip_management/presentation/trip_cover_screen.dart';
 import '../domain/trip.dart';
 import '../domain/trip_finance_drafts.dart';
 import '../domain/trips_repository.dart';
+import 'trip_cover_picker.dart';
 import 'trip_widgets.dart';
 
 class TripDetailsScreen extends StatefulWidget {
@@ -21,6 +26,8 @@ class TripDetailsScreen extends StatefulWidget {
     this.invitations,
     this.currentUserId,
     this.financeDrafts,
+    this.management,
+    this.onTripChanged,
   });
 
   final TripsRepository repository;
@@ -28,6 +35,8 @@ class TripDetailsScreen extends StatefulWidget {
   final InvitationsRepository? invitations;
   final String? currentUserId;
   final TripFinanceDrafts? financeDrafts;
+  final TripManagementRepository? management;
+  final ValueChanged<Trip>? onTripChanged;
 
   @override
   State<TripDetailsScreen> createState() => _TripDetailsScreenState();
@@ -35,6 +44,56 @@ class TripDetailsScreen extends StatefulWidget {
 
 class _TripDetailsScreenState extends State<TripDetailsScreen> {
   late Future<Trip> _trip = widget.repository.getTrip(widget.tripId);
+  int _coverRevision = 0;
+  int _budgetRevision = 0;
+  bool _choosingCover = false;
+
+  void _openBudget() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => TripBudgetScreen(repository: widget.management!),
+      ),
+    );
+  }
+
+  Future<void> _changeCover(Trip trip, {required bool remove}) async {
+    if (_choosingCover) return;
+    _choosingCover = true;
+    try {
+      TripCover? cover;
+      if (!remove) {
+        cover = await pickTripCover(ImagePicker());
+        if (!mounted || cover == null) return;
+      }
+      final updated = await Navigator.of(context).push<Trip>(
+        MaterialPageRoute(
+          builder: (_) => TripCoverScreen(
+            repository: widget.management!,
+            tripName: trip.details.name,
+            cover: cover,
+          ),
+        ),
+      );
+      if (!mounted || updated == null) return;
+      widget.onTripChanged?.call(updated);
+      setState(() {
+        _coverRevision++;
+        _trip = Future.value(updated);
+      });
+    } on TripCoverInputError catch (error) {
+      _showCoverError(error.message);
+    } on Exception {
+      _showCoverError('Не удалось открыть фото.');
+    } finally {
+      _choosingCover = false;
+    }
+  }
+
+  void _showCoverError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -57,6 +116,17 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
                   invitations: widget.invitations,
                   currentUserId: widget.currentUserId,
                   financeDrafts: widget.financeDrafts,
+                  management: widget.management,
+                  coverRevision: _coverRevision,
+                  budgetRevision: _budgetRevision,
+                  onOpenBudget: _openBudget,
+                  onReplaceCover: () =>
+                      _changeCover(snapshot.requireData, remove: false),
+                  onRemoveCover: () =>
+                      _changeCover(snapshot.requireData, remove: true),
+                  onExpensesClosed: () {
+                    if (mounted) setState(() => _budgetRevision++);
+                  },
                 )
               else
                 TripLoadError(
@@ -80,6 +150,13 @@ class _TripDetails extends StatelessWidget {
     required this.invitations,
     required this.currentUserId,
     required this.financeDrafts,
+    required this.management,
+    required this.coverRevision,
+    required this.budgetRevision,
+    required this.onOpenBudget,
+    required this.onReplaceCover,
+    required this.onRemoveCover,
+    required this.onExpensesClosed,
   });
 
   final Trip trip;
@@ -87,6 +164,13 @@ class _TripDetails extends StatelessWidget {
   final InvitationsRepository? invitations;
   final String? currentUserId;
   final TripFinanceDrafts? financeDrafts;
+  final TripManagementRepository? management;
+  final int coverRevision;
+  final int budgetRevision;
+  final VoidCallback onOpenBudget;
+  final VoidCallback onReplaceCover;
+  final VoidCallback onRemoveCover;
+  final VoidCallback onExpensesClosed;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +190,7 @@ class _TripDetails extends StatelessWidget {
             children: [
               if (trip.hasCover)
                 TripCoverImage(
+                  key: ValueKey(coverRevision),
                   repository: repository,
                   tripId: trip.id,
                   height: 115,
@@ -131,35 +216,62 @@ class _TripDetails extends StatelessWidget {
             ],
           ),
         ),
-        TripSurface(
-          padding: const EdgeInsets.all(18),
-          child: Row(
-            spacing: 12,
+        if (management != null && trip.role == 'owner')
+          Row(
+            spacing: 8,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 6,
-                  children: [
-                    Text('Бюджет поездки', style: text.labelMedium),
-                    Text(tripBudget(trip), style: text.displaySmall),
-                  ],
+                child: FilledButton.tonal(
+                  style: secondaryButtonStyle,
+                  onPressed: onReplaceCover,
+                  child: Text(
+                    trip.hasCover ? 'Заменить фото' : 'Добавить фото',
+                  ),
                 ),
               ),
-              const Image(
-                image: AssetImage('assets/trips/budget.png'),
-                width: 42,
-                height: 42,
-                excludeFromSemantics: true,
-              ),
+              if (trip.hasCover)
+                TextButton(
+                  onPressed: onRemoveCover,
+                  child: const Text('Удалить фото'),
+                ),
             ],
           ),
-        ),
+        if (management case final management?)
+          TripBudgetCard(
+            key: ValueKey(budgetRevision),
+            repository: management,
+            onTap: onOpenBudget,
+          )
+        else
+          TripSurface(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [
+                      Text('Бюджет поездки', style: text.labelMedium),
+                      Text(tripBudget(trip), style: text.displaySmall),
+                    ],
+                  ),
+                ),
+                const Image(
+                  image: AssetImage('assets/trips/budget.png'),
+                  width: 42,
+                  height: 42,
+                  excludeFromSemantics: true,
+                ),
+              ],
+            ),
+          ),
         FilledButton.tonalIcon(
           style: secondaryButtonStyle,
-          onPressed: () {
+          onPressed: () async {
             final api = ApiScope.of(context);
-            Navigator.of(context).push<void>(
+            await Navigator.of(context).push<void>(
               MaterialPageRoute(
                 builder: (_) => ExpensesScreen(
                   repository: HttpExpensesRepository(
@@ -175,6 +287,7 @@ class _TripDetails extends StatelessWidget {
                 ),
               ),
             );
+            onExpensesClosed();
           },
           icon: const Icon(Icons.receipt_long_outlined),
           label: const Text('Расходы'),

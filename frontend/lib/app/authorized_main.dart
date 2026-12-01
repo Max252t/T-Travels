@@ -12,6 +12,7 @@ import '../features/notifications/presentation/notifications_screen.dart';
 import '../features/settlements/data/http_settlements_repository.dart';
 import '../features/settlements/presentation/settlement_history_screen.dart';
 import '../features/settlements/presentation/settlements_screen.dart';
+import '../features/trip_management/data/http_trip_management_repository.dart';
 import '../features/trips/data/http_trips_repository.dart';
 import '../features/trips/domain/trip.dart';
 import '../features/trips/domain/trip_finance_drafts.dart';
@@ -68,15 +69,23 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
       _financeDrafts.putIfAbsent(tripId, TripFinanceDrafts.new);
 
   void _openTrip(Trip trip) {
-    _catalog!.select(trip);
+    final catalog = _catalog!;
+    final api = ApiScope.of(context);
+    catalog.select(trip);
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => TripDetailsScreen(
-          repository: _catalog!.repository,
+          repository: catalog.repository,
           tripId: trip.id,
           currentUserId: widget.user.id,
           financeDrafts: _draftsFor(trip.id),
           invitations: _invitations,
+          management: HttpTripManagementRepository(
+            api.client,
+            api.baseUri,
+            trip.id,
+          ),
+          onTripChanged: catalog.applyTripUpdate,
         ),
       ),
     );

@@ -35,6 +35,18 @@ class TripCatalog extends ChangeNotifier {
     notifyListeners();
   }
 
+  void applyTripUpdate(Trip trip) {
+    if (_disposed) return;
+    trips = [for (final item in trips) item.id == trip.id ? trip : item];
+    coverRevision++;
+    // Supersede any catalog read that began before the mutation completed.
+    if (loading || loadingMore) {
+      refresh();
+    } else {
+      notifyListeners();
+    }
+  }
+
   Future<void> refresh() async {
     final generation = ++_generation;
     loading = true;

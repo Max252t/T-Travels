@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:mime/mime.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/app_theme.dart';
 import '../domain/trip.dart';
 import '../domain/trip_creation_draft.dart';
 import '../domain/trips_repository.dart';
+import 'trip_cover_picker.dart';
 import 'trip_widgets.dart';
 
 class CreateTripScreen extends StatefulWidget {
@@ -92,31 +92,8 @@ class _CreateTripScreenState extends State<CreateTripScreen> {
       _coverError = null;
     });
     try {
-      final file = await _imagePicker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1920,
-        maxHeight: 1920,
-        imageQuality: 85,
-      );
-      if (!mounted || file == null) return;
-      if (await file.length() > maxTripCoverBytes) {
-        if (mounted) {
-          setState(() => _coverError = 'Фото должно весить до 2 МБ.');
-        }
-        return;
-      }
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      final contentType = lookupMimeType('', headerBytes: bytes);
-      if (contentType != 'image/jpeg' && contentType != 'image/png') {
-        setState(() => _coverError = 'Выберите фото в формате JPEG или PNG.');
-        return;
-      }
-      final cover = TripCover(
-        bytes: bytes,
-        filename: file.name,
-        contentType: contentType!,
-      );
+      final cover = await pickTripCover(_imagePicker);
+      if (!mounted || cover == null) return;
       final accepted = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
           builder: (_) =>
@@ -125,6 +102,8 @@ class _CreateTripScreenState extends State<CreateTripScreen> {
       );
       if (!mounted || accepted != true) return;
       setState(() => _cover = (cover: cover, key: _uuid.v4()));
+    } on TripCoverInputError catch (error) {
+      if (mounted) setState(() => _coverError = error.message);
     } on Exception {
       if (mounted) setState(() => _coverError = 'Не удалось открыть фото.');
     } finally {
@@ -403,21 +382,7 @@ class _CoverPreview extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          ClipRRect(
-            borderRadius: buttonRadius,
-            child: Image.memory(
-              cover.bytes,
-              height: 136,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const SizedBox(height: 136),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _ActionField(
-            label: 'Фото из галереи',
-            value: cover.filename,
-            onTap: null,
-          ),
+          TripCoverPreview(cover: cover),
           const SizedBox(height: 10),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
