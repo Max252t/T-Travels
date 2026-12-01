@@ -10,6 +10,7 @@ import '../features/settlements/presentation/settlement_history_screen.dart';
 import '../features/settlements/presentation/settlements_screen.dart';
 import '../features/trips/data/http_trips_repository.dart';
 import '../features/trips/domain/trip.dart';
+import '../features/trips/domain/trip_finance_drafts.dart';
 import '../features/trips/presentation/trip_catalog.dart';
 import '../features/trips/presentation/trip_details_screen.dart';
 import '../features/trips/presentation/trip_widgets.dart';
@@ -34,6 +35,7 @@ class AuthorizedMain extends StatefulWidget {
 }
 
 class _AuthorizedMainState extends State<AuthorizedMain> {
+  final _financeDrafts = <String, TripFinanceDrafts>{};
   TripCatalog? _catalog;
   late HttpNotificationsRepository _notifications;
   MainTab _tab = MainTab.home;
@@ -56,6 +58,9 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
 
   void _openTab(MainTab tab) => setState(() => _tab = tab);
 
+  TripFinanceDrafts _draftsFor(String tripId) =>
+      _financeDrafts.putIfAbsent(tripId, TripFinanceDrafts.new);
+
   void _openTrip(Trip trip) {
     _catalog!.select(trip);
     Navigator.of(context).push<void>(
@@ -64,6 +69,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
           repository: _catalog!.repository,
           tripId: trip.id,
           currentUserId: widget.user.id,
+          financeDrafts: _draftsFor(trip.id),
         ),
       ),
     );
@@ -108,6 +114,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
               currentUserId: widget.user.id,
               onSignOut: widget.onSignOut,
               onNotifications: _openNotifications,
+              onOpenTrip: _openTrip,
             ),
             _ => _buildTripSection(catalog),
           },
@@ -187,7 +194,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
     }
 
     final api = ApiScope.of(context);
-    // A new trip gets fresh screen state, including pending API reads and drafts.
+    // Trip changes replace the screen and pending reads. The session owns drafts.
     final key = ValueKey(trip.id);
     return switch (_tab) {
       MainTab.expenses => ExpensesScreen(
@@ -195,6 +202,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
         repository: HttpExpensesRepository(api.client, api.baseUri, trip.id),
         tripName: trip.details.name,
         appBar: header,
+        drafts: _draftsFor(trip.id).expenses,
       ),
       MainTab.debts => SettlementsScreen(
         key: key,
@@ -203,6 +211,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
         currentUserId: widget.user.id,
         appBar: header,
         showHistory: false,
+        drafts: _draftsFor(trip.id).settlements,
       ),
       MainTab.history => SettlementHistoryScreen(
         key: key,

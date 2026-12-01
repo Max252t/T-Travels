@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:t_travels/app/app_theme.dart';
+import 'package:t_travels/app/main_tab.dart';
 import 'package:t_travels/app/travel_app.dart';
 import 'package:t_travels/features/expenses/data/http_expenses_repository.dart';
 import 'package:t_travels/features/expenses/domain/expense.dart';
@@ -185,6 +186,79 @@ void main() {
       expect(_share('Участник', '33,34'), findsOneWidget);
     },
   );
+
+  testWidgets('a lost expense response can be retried after switching tabs', (
+    tester,
+  ) async {
+    _setPhoneSize(tester);
+    final stored = <String, Map<String, Object?>>{};
+    final posts = <(String, String)>[];
+    final session = testSession(store: MemoryTokenStore(initialTokens), (
+      request,
+    ) async {
+      switch ((request.method, request.url.path)) {
+        case ('GET', '/api/v1/users/me'):
+          return jsonResponse(200, testUser);
+        case ('GET', '/api/v1/trips'):
+          return jsonResponse(200, [_trip]);
+        case ('GET', '/api/v1/notifications'):
+          return jsonResponse(200, []);
+        case ('GET', _membersPath):
+          return _snapshot(_members);
+        case ('GET', _expensesPath):
+          return _snapshot(stored.values.toList());
+        case ('POST', _expensesPath):
+          final key = request.headers['idempotency-key']!;
+          posts.add((key, utf8.decode(request.bodyBytes)));
+          final expense = stored.putIfAbsent(
+            key,
+            () => _expense(id: 'expense-${stored.length}'),
+          );
+          if (posts.length == 1) throw http.ClientException('response lost');
+          return jsonResponse(201, expense);
+        default:
+          fail('Unexpected request: ${request.method} ${request.url}');
+      }
+    });
+    addTearDown(session.dispose);
+    await session.restore();
+    await tester.pumpWidget(TravelApp(session: session));
+    await tester.pumpAndSettle();
+
+    Future<void> tapTab(MainTab tab) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MainNavigation),
+          matching: find.text(tab.label),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tapTab(MainTab.expenses);
+    await _fillExpense(tester);
+    await _tapFormButton(tester, 'Сохранить расход');
+    expect(
+      find.text('Не удалось подтвердить сохранение расхода.'),
+      findsOneWidget,
+    );
+    expect(stored, hasLength(1));
+    expect(posts, hasLength(1));
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tapTab(MainTab.home);
+    await tapTab(MainTab.expenses);
+    expect(find.text(_title), findsOneWidget);
+    await tester.tap(find.text('Продолжить добавление'));
+    await tester.pumpAndSettle();
+    await _tapFormButton(tester, 'Повторить сохранение');
+
+    expect(posts, [posts.first, posts.first]);
+    expect(stored, hasLength(1));
+    expect(find.text(_title), findsOneWidget);
+    expect(find.text('Продолжить добавление'), findsNothing);
+  });
 
   for (final (type, label, field, shares) in [
     ('exact', 'По суммам', 'amount', [5750, 1750, 2500]),

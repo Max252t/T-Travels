@@ -20,6 +20,7 @@ class TripsScreen extends StatefulWidget {
     this.imagePicker,
     this.catalog,
     this.onNotifications,
+    this.onOpenTrip,
     this.knownUserNames = const {},
   });
 
@@ -29,6 +30,7 @@ class TripsScreen extends StatefulWidget {
   final ImagePicker? imagePicker;
   final TripCatalog? catalog;
   final VoidCallback? onNotifications;
+  final ValueChanged<Trip>? onOpenTrip;
   final Map<String, String> knownUserNames;
 
   @override
@@ -147,7 +149,7 @@ class _TripsScreenState extends State<TripsScreen> {
             key: ValueKey((trip.id, _catalog.coverRevision)),
             repository: widget.repository,
             trip: trip,
-            onTap: () => _openTrip(trip),
+            onTap: () => (widget.onOpenTrip ?? _openTrip)(trip),
           );
         },
       ),

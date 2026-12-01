@@ -7,6 +7,7 @@ import '../../expenses/presentation/expenses_screen.dart';
 import '../../settlements/data/http_settlements_repository.dart';
 import '../../settlements/presentation/settlements_screen.dart';
 import '../domain/trip.dart';
+import '../domain/trip_finance_drafts.dart';
 import '../domain/trips_repository.dart';
 import 'trip_widgets.dart';
 
@@ -16,11 +17,13 @@ class TripDetailsScreen extends StatefulWidget {
     required this.repository,
     required this.tripId,
     this.currentUserId,
+    this.financeDrafts,
   });
 
   final TripsRepository repository;
   final String tripId;
   final String? currentUserId;
+  final TripFinanceDrafts? financeDrafts;
 
   @override
   State<TripDetailsScreen> createState() => _TripDetailsScreenState();
@@ -48,6 +51,7 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
                   trip: snapshot.requireData,
                   repository: widget.repository,
                   currentUserId: widget.currentUserId,
+                  financeDrafts: widget.financeDrafts,
                 )
               else
                 TripLoadError(
@@ -69,11 +73,13 @@ class _TripDetails extends StatelessWidget {
     required this.trip,
     required this.repository,
     required this.currentUserId,
+    required this.financeDrafts,
   });
 
   final Trip trip;
   final TripsRepository repository;
   final String? currentUserId;
+  final TripFinanceDrafts? financeDrafts;
 
   @override
   Widget build(BuildContext context) {
@@ -155,6 +161,7 @@ class _TripDetails extends StatelessWidget {
                     trip.id,
                   ),
                   tripName: details.name,
+                  drafts: financeDrafts?.expenses,
                 ),
               ),
             );
@@ -176,6 +183,7 @@ class _TripDetails extends StatelessWidget {
                   ),
                   tripName: details.name,
                   currentUserId: currentUserId,
+                  drafts: financeDrafts?.settlements,
                 ),
               ),
             );

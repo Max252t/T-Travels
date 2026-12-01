@@ -17,6 +17,7 @@ class SettlementsScreen extends StatefulWidget {
     this.currentUserId,
     this.appBar,
     this.showHistory = true,
+    this.drafts,
   });
 
   final SettlementsRepository repository;
@@ -24,6 +25,7 @@ class SettlementsScreen extends StatefulWidget {
   final String? currentUserId;
   final PreferredSizeWidget? appBar;
   final bool showHistory;
+  final Map<String, SettlementDraft>? drafts;
 
   @override
   State<SettlementsScreen> createState() => _SettlementsScreenState();
@@ -31,7 +33,7 @@ class SettlementsScreen extends StatefulWidget {
 
 class _SettlementsScreenState extends State<SettlementsScreen> {
   late Future<SettlementSnapshot> _settlements = _loadData();
-  final _drafts = <String, SettlementDraft>{};
+  late final _drafts = widget.drafts ?? <String, SettlementDraft>{};
   bool _formOpen = false;
   String? _paymentNotice;
 
