@@ -518,6 +518,7 @@ Future<void> _pumpExpenses(WidgetTester tester, http.Client client) async {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('ru')],
       home: ExpensesScreen(
+        tripId: _tripId,
         repository: HttpExpensesRepository(client, testBaseUri, _tripId),
         tripName: _trip['name'] as String,
       ),
