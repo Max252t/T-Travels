@@ -2,11 +2,16 @@ import 'package:uuid/uuid.dart';
 
 class OpenDisputeAttempt {
   OpenDisputeAttempt(String reason) : reason = reason.trim() {
-    if (this.reason.isEmpty ||
-        this.reason.runes.length > 1000 ||
-        this.reason.contains('\u0000')) {
+    if (!isValidReason(this.reason)) {
       throw ArgumentError('Dispute reason must contain 1–1000 characters');
     }
+  }
+
+  static bool isValidReason(String reason) {
+    final trimmed = reason.trim();
+    return trimmed.isNotEmpty &&
+        trimmed.runes.length <= 1000 &&
+        !trimmed.contains('\u0000');
   }
 
   final String reason;

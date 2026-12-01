@@ -1,0 +1,359 @@
+import 'package:flutter/material.dart';
+
+import '../../../app/app_theme.dart';
+import '../../../core/ruble_amount.dart';
+import '../../trips/presentation/trip_widgets.dart';
+import '../domain/dispute_attempt.dart';
+import '../domain/disputes_repository.dart';
+import '../domain/expense_dispute.dart';
+
+typedef DisputeShare = ({String name, int amountKopecks});
+
+class ExpenseDisputeScreen extends StatefulWidget {
+  const ExpenseDisputeScreen({
+    super.key,
+    required this.repository,
+    required this.expenseTitle,
+    required this.amountKopecks,
+    required this.shares,
+    required this.memberNames,
+    required this.currentUserId,
+  });
+
+  final DisputesRepository repository;
+  final String expenseTitle;
+  final int amountKopecks;
+  final List<DisputeShare> shares;
+  final Map<String, String> memberNames;
+  final String currentUserId;
+
+  @override
+  State<ExpenseDisputeScreen> createState() => _ExpenseDisputeScreenState();
+}
+
+class _ExpenseDisputeScreenState extends State<ExpenseDisputeScreen> {
+  final _form = GlobalKey<FormState>();
+  final _reason = TextEditingController();
+  ExpenseDispute? _dispute;
+  OpenDisputeAttempt? _openAttempt;
+  ResolveDisputeAttempt? _resolveAttempt;
+  bool _loading = true;
+  bool _loadFailed = false;
+  bool _sending = false;
+  bool _confirming = false;
+  bool _closed = false;
+  String? _feedback;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final current = await widget.repository.load();
+      if (!mounted) return;
+      setState(() {
+        _dispute = current;
+        _closed = current?.isOpen == false;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadFailed = true;
+        _loading = false;
+      });
+    }
+  }
+
+  void _retryLoad() {
+    setState(() {
+      _loadFailed = false;
+      _loading = true;
+    });
+    _load();
+  }
+
+  Future<void> _open() async {
+    if (_sending || !_form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    final reason = _reason.text.trim();
+    if (_openAttempt?.reason != reason) {
+      _openAttempt = OpenDisputeAttempt(reason);
+    }
+    await _submit(() => widget.repository.open(_openAttempt!));
+  }
+
+  Future<void> _resolve(ExpenseDispute dispute) async {
+    if (_sending || !dispute.canResolve(widget.currentUserId)) return;
+    if (_resolveAttempt?.disputeId != dispute.id) {
+      _resolveAttempt = ResolveDisputeAttempt(disputeId: dispute.id);
+    }
+    await _submit(
+      () => widget.repository.resolve(_resolveAttempt!),
+      resolving: dispute,
+    );
+  }
+
+  Future<void> _submit(
+    Future<ExpenseDispute?> Function() send, {
+    ExpenseDispute? resolving,
+  }) async {
+    setState(() {
+      _sending = true;
+      _feedback = null;
+    });
+    try {
+      final current = await send();
+      if (!mounted) return;
+      setState(() {
+        _closed =
+            current?.isOpen == false || (current == null && resolving != null);
+        _dispute = current ?? resolving;
+        _openAttempt = null;
+        _resolveAttempt = null;
+        _sending = false;
+        _confirming = false;
+        if (current == null && resolving == null) {
+          _feedback = 'Сейчас у расхода нет открытого спора.';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _feedback =
+            error is DisputeFailure &&
+                error.kind == DisputeFailureKind.authorRequired
+            ? 'Закрыть спор может только его автор.'
+            : 'Не удалось отправить запрос. Повторите попытку.';
+      });
+    }
+  }
+
+  void _toggleConfirmation() {
+    setState(() {
+      _confirming = !_confirming;
+      _feedback = null;
+    });
+  }
+
+  String _authorName(ExpenseDispute dispute) =>
+      widget.memberNames[dispute.authorId] ??
+      (dispute.authorId == widget.currentUserId ? 'Вы' : 'Участник поездки');
+
+  String _amount(int kopecks) => '${formatRubleAmount(kopecks)} ₽';
+
+  @override
+  Widget build(BuildContext context) {
+    final dispute = _dispute;
+    final title = _confirming
+        ? 'Решение по спору'
+        : dispute == null
+        ? 'Оспорить расход'
+        : widget.expenseTitle;
+    final subtitle = _confirming
+        ? widget.expenseTitle
+        : dispute == null
+        ? '${widget.expenseTitle} · ${_amount(widget.amountKopecks)}'
+        : null;
+
+    return PopScope(
+      canPop: !_sending && !_confirming,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _confirming && !_sending) _toggleConfirmation();
+      },
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          scaffoldBackgroundColor: dispute == null
+              ? Colors.white
+              : const Color(0xFFF6F7F8),
+        ),
+        child: Scaffold(
+          appBar: TripAppBar(title, subtitle: subtitle),
+          body: SafeArea(
+            top: false,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _loadFailed
+                ? ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      TripLoadError(
+                        message: 'Не удалось загрузить спор',
+                        onRetry: _retryLoad,
+                      ),
+                    ],
+                  )
+                : Form(
+                    key: _form,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 10,
+                          children: dispute == null
+                              ? _openForm(context)
+                              : _disputeContent(context, dispute),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _openForm(BuildContext context) => [
+    const _DisputeNotice(
+      title: 'Текущие доли действуют',
+      message: 'После отправки расход будет отмечен как спорный.',
+    ),
+    TripSurface(
+      child: TextFormField(
+        controller: _reason,
+        enabled: !_sending,
+        minLines: 2,
+        maxLines: 5,
+        decoration: const InputDecoration(labelText: 'Причина'),
+        validator: (value) => OpenDisputeAttempt.isValidReason(value ?? '')
+            ? null
+            : 'Введите причину от 1 до 1000 символов',
+      ),
+    ),
+    _shares(context, title: 'Исходные доли'),
+    if (_feedback case final feedback?) Text(feedback),
+    FilledButton(
+      onPressed: _sending ? null : _open,
+      child: Text(_sending ? 'Открываем спор…' : 'Открыть спор'),
+    ),
+  ];
+
+  List<Widget> _disputeContent(BuildContext context, ExpenseDispute dispute) {
+    final notice = _DisputeNotice(
+      title: _closed ? 'Спор закрыт' : 'Расход оспорен',
+      message: '${_authorName(dispute)}: «${dispute.reason}»',
+      closed: _closed,
+    );
+    final canResolve = !_closed && dispute.canResolve(widget.currentUserId);
+    if (_confirming) {
+      return [
+        notice,
+        const _DisputeNotice(
+          title: 'Текущие доли действуют',
+          message: 'После закрытия спора доли сохранятся.',
+        ),
+        _shares(context, title: 'Подтверждённые доли'),
+        if (_feedback case final feedback?) Text(feedback),
+        FilledButton(
+          onPressed: _sending ? null : () => _resolve(dispute),
+          child: Text(_sending ? 'Закрываем спор…' : 'Закрыть спор'),
+        ),
+      ];
+    }
+    return [
+      if (_closed) notice,
+      _shares(context, title: 'Подтверждённые доли', emphasized: true),
+      if (!_closed) notice,
+      if (canResolve)
+        FilledButton(
+          onPressed: _toggleConfirmation,
+          child: const Text('Принять решение'),
+        ),
+      FilledButton(
+        style: secondaryButtonStyle,
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('К деталям расхода'),
+      ),
+    ];
+  }
+
+  Widget _shares(
+    BuildContext context, {
+    required String title,
+    bool emphasized = false,
+  }) {
+    final text = Theme.of(context).textTheme;
+    final shares = widget.shares
+        .map((share) => '${share.name} · ${_amount(share.amountKopecks)}')
+        .join('  ·  ');
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        Text(
+          emphasized ? title.toUpperCase() : title,
+          style: text.labelMedium?.copyWith(
+            color: emphasized ? const Color(0xFFFFDD2D) : null,
+          ),
+        ),
+        if (emphasized)
+          Text(
+            _amount(widget.amountKopecks),
+            style: text.headlineSmall?.copyWith(color: Colors.white),
+          ),
+        if (shares.isNotEmpty)
+          Text(
+            shares,
+            style: text.bodySmall?.copyWith(
+              color: emphasized ? Colors.white : null,
+            ),
+          ),
+      ],
+    );
+    const padding = EdgeInsets.all(16);
+    return emphasized
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFF242424),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Padding(padding: padding, child: content),
+          )
+        : TripSurface(padding: padding, child: content);
+  }
+}
+
+class _DisputeNotice extends StatelessWidget {
+  const _DisputeNotice({
+    required this.title,
+    required this.message,
+    this.closed = false,
+  });
+
+  final String title;
+  final String message;
+  final bool closed;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: closed ? const Color(0xFFECEEF0) : const Color(0xFFFFF1CD),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [
+            Text(title, style: text.labelLarge),
+            Text(message, style: text.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
