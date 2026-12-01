@@ -226,7 +226,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         spacing: 6,
         children: [
           Text(
-            _eventLabel(item.eventType),
+            notificationEventLabel(item.eventType),
             style: item.isRead
                 ? theme.textTheme.bodyLarge
                 : theme.textTheme.titleMedium,
@@ -256,16 +256,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       style: TextStyle(color: Theme.of(context).colorScheme.error),
     ),
   );
-
-  String _eventLabel(String type) => switch (type) {
-    'member_joined' => 'Участник присоединился к поездке',
-    'member_left' => 'Участник покинул поездку',
-    'expense_created' => 'Добавлен расход',
-    'expense_updated' => 'Изменён расход',
-    'expense_deleted' => 'Удалён расход',
-    'expense_disputed' => 'Расход оспорен',
-    'dispute_resolved' => 'Спор по расходу решён',
-    'settlement_completed' => 'Долг погашен',
-    _ => 'Новое событие в поездке',
-  };
 }
+
+String notificationEventLabel(String type) => switch (type) {
+  'member_joined' => 'Участник присоединился к поездке',
+  'member_left' => 'Участник покинул поездку',
+  'expense_created' => 'Добавлен расход',
+  'expense_updated' => 'Изменён расход',
+  'expense_deleted' => 'Удалён расход',
+  'expense_disputed' => 'Расход оспорен',
+  'dispute_resolved' => 'Спор по расходу решён',
+  'settlement_completed' => 'Долг погашен',
+  _ => 'Новое событие в поездке',
+};

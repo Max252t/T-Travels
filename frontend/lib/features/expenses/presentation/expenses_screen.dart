@@ -16,10 +16,14 @@ class ExpensesScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.tripName,
+    this.appBar,
+    this.drafts,
   });
 
   final ExpensesRepository repository;
   final String tripName;
+  final PreferredSizeWidget? appBar;
+  final ExpenseDraftStore? drafts;
 
   @override
   State<ExpensesScreen> createState() => _ExpensesScreenState();
@@ -29,7 +33,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   static const _pageSize = 20;
 
   final _scroll = ScrollController();
-  ExpenseDraft _draft = ExpenseDraft();
+  late final _drafts = widget.drafts ?? ExpenseDraftStore();
   List<Expense> _expenses = [];
   Map<String, String> _memberNames = {};
   String? _revision;
@@ -133,7 +137,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   }
 
   Future<void> _openForm({bool startOver = false}) async {
-    final draft = startOver ? ExpenseDraft() : _draft;
+    final draft = (startOver ? null : _drafts.pending) ?? ExpenseDraft();
     final expense = await Navigator.of(context).push<Expense>(
       MaterialPageRoute(
         builder: (_) =>
@@ -144,23 +148,23 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     if (expense != null) {
       if (_scroll.hasClients) _scroll.jumpTo(0);
       setState(() {
-        _draft = ExpenseDraft();
+        _drafts.pending = null;
         _expenses = [
           expense,
           ..._expenses.where((item) => item.id != expense.id),
         ];
       });
     } else if (draft.lastInput != null) {
-      _draft = draft;
+      _drafts.pending = draft;
     }
     if (expense != null || draft.lastInput != null) await _reload();
   }
 
   @override
   Widget build(BuildContext context) {
-    final resume = _draft.lastInput != null;
+    final resume = _drafts.pending != null;
     return Scaffold(
-      appBar: TripAppBar('Расходы', subtitle: widget.tripName),
+      appBar: widget.appBar ?? TripAppBar('Расходы', subtitle: widget.tripName),
       body: SafeArea(
         top: false,
         bottom: false,

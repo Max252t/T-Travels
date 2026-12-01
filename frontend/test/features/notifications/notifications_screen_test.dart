@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:t_travels/app/main_tab.dart';
 import 'package:t_travels/app/travel_app.dart';
 
 import '../../auth_test_support.dart';
@@ -307,6 +308,7 @@ Future<void> _pumpHome(
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
+  var homePreview = true;
   final session = testSession(store: MemoryTokenStore(initialTokens), (
     request,
   ) async {
@@ -335,12 +337,23 @@ Future<void> _pumpHome(
           },
         ]);
       default:
+        if (homePreview && request.url.path == _path) {
+          homePreview = false;
+          return jsonResponse(200, []);
+        }
         return handleFeed(request);
     }
   });
   addTearDown(session.dispose);
   await session.restore();
   await tester.pumpWidget(TravelApp(session: session));
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.descendant(
+      of: find.byType(MainNavigation),
+      matching: find.text('Поездки'),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

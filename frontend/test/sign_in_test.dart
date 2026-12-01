@@ -123,6 +123,8 @@ void main() {
               'Bearer ${initialTokens.accessToken}',
             );
             return jsonResponse(200, [_trip]);
+          case ('GET', '/api/v1/notifications'):
+            return jsonResponse(200, []);
           case ('POST', '/api/v1/auth/logout'):
             return noContent();
           default:
@@ -148,7 +150,9 @@ void main() {
       expect(find.text('Мои поездки'), findsOneWidget);
       expect(find.text(_trip['name'] as String), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Выйти из аккаунта'));
+      await tester.tap(find.byTooltip('Аккаунт'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Выйти из аккаунта'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
       expect(find.text(_trip['name'] as String), findsNothing);
@@ -157,6 +161,7 @@ void main() {
         ('POST', '/api/v1/auth/login'),
         ('GET', '/api/v1/users/me'),
         ('GET', '/api/v1/trips'),
+        ('GET', '/api/v1/notifications'),
         ('POST', '/api/v1/auth/logout'),
       ]);
     },
@@ -174,6 +179,7 @@ void main() {
       return switch (route) {
         '/api/v1/users/me' => jsonResponse(200, testUser),
         '/api/v1/trips' => jsonResponse(200, [_trip]),
+        '/api/v1/notifications' => jsonResponse(200, []),
         '/api/v1/auth/refresh' => errorResponse(401, 'INVALID_REFRESH_TOKEN'),
         _ => throw StateError('Unexpected route $route'),
       };
@@ -190,35 +196,34 @@ void main() {
     expect(find.text('О поездке'), findsNothing);
   });
 
-  testWidgets(
-    'TLS failure during restore offers retry and opens the trips list',
-    (tester) async {
-      final store = MemoryTokenStore(initialTokens);
-      var profileRequests = 0;
-      final session = testSession(store: store, (request) async {
-        expect(request.headers['authorization'], 'Bearer first-access');
-        if (request.url.path == '/api/v1/trips') return jsonResponse(200, []);
-        expect(request.url.path, '/api/v1/users/me');
-        if (++profileRequests == 1) {
-          throw const HandshakeException('Temporary TLS failure');
-        }
-        return jsonResponse(200, testUser);
-      });
-      addTearDown(session.dispose);
-      await tester.pumpWidget(TravelApp(session: session));
-      await session.restore();
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Не удалось подключиться'), findsOneWidget);
-      expect(store.tokens, initialTokens);
-      expect(store.clears, 0);
+  testWidgets('TLS failure during restore offers retry and opens home', (
+    tester,
+  ) async {
+    final store = MemoryTokenStore(initialTokens);
+    var profileRequests = 0;
+    final session = testSession(store: store, (request) async {
+      expect(request.headers['authorization'], 'Bearer first-access');
+      if (request.url.path == '/api/v1/trips') return jsonResponse(200, []);
+      expect(request.url.path, '/api/v1/users/me');
+      if (++profileRequests == 1) {
+        throw const HandshakeException('Temporary TLS failure');
+      }
+      return jsonResponse(200, testUser);
+    });
+    addTearDown(session.dispose);
+    await tester.pumpWidget(TravelApp(session: session));
+    await session.restore();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Не удалось подключиться'), findsOneWidget);
+    expect(store.tokens, initialTokens);
+    expect(store.clears, 0);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Повторить'));
-      await tester.pumpAndSettle();
-      expect(find.text('Мои поездки'), findsOneWidget);
-      expect(find.byTooltip('Выйти из аккаунта'), findsOneWidget);
-      expect(profileRequests, 2);
-    },
-  );
+    await tester.tap(find.widgetWithText(FilledButton, 'Повторить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Пока нет поездок'), findsOneWidget);
+    expect(find.byTooltip('Аккаунт'), findsOneWidget);
+    expect(profileRequests, 2);
+  });
 
   testWidgets(
     'Failed automatic login returns to sign-in with email and no password',
@@ -272,8 +277,10 @@ void main() {
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Войти'));
       await tester.pumpAndSettle();
-      expect(find.text('Мои поездки'), findsOneWidget);
-      await tester.tap(find.byTooltip('Выйти из аккаунта'));
+      expect(find.text('Пока нет поездок'), findsOneWidget);
+      await tester.tap(find.byTooltip('Аккаунт'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Выйти из аккаунта'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
       expect(calls, [

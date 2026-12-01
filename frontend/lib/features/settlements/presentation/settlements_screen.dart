@@ -4,16 +4,10 @@ import '../../../app/app_theme.dart';
 import '../../../core/ruble_amount.dart';
 import '../../trips/presentation/trip_widgets.dart';
 import '../domain/settlement_draft.dart';
-import '../domain/settlement_payment.dart';
 import '../domain/settlements_repository.dart';
 import '../domain/trip_settlements.dart';
 import 'confirm_settlement_screen.dart';
 import 'settlement_history.dart';
-
-typedef _SettlementData = ({
-  TripSettlements overview,
-  SettlementHistoryPage history,
-});
 
 class SettlementsScreen extends StatefulWidget {
   const SettlementsScreen({
@@ -21,39 +15,32 @@ class SettlementsScreen extends StatefulWidget {
     required this.repository,
     required this.tripName,
     this.currentUserId,
+    this.appBar,
+    this.showHistory = true,
+    this.drafts,
   });
 
   final SettlementsRepository repository;
   final String tripName;
   final String? currentUserId;
+  final PreferredSizeWidget? appBar;
+  final bool showHistory;
+  final Map<String, SettlementDraft>? drafts;
 
   @override
   State<SettlementsScreen> createState() => _SettlementsScreenState();
 }
 
 class _SettlementsScreenState extends State<SettlementsScreen> {
-  late Future<_SettlementData> _settlements = _loadData();
-  final _drafts = <String, SettlementDraft>{};
+  late Future<SettlementSnapshot> _settlements = _loadData();
+  late final _drafts = widget.drafts ?? <String, SettlementDraft>{};
   bool _formOpen = false;
   String? _paymentNotice;
 
-  Future<_SettlementData> _loadData() async {
-    try {
-      return await _readData();
-    } on SettlementHistorySnapshotChanged {
-      return _readData();
-    }
-  }
-
-  Future<_SettlementData> _readData() async {
-    final overview = await widget.repository.load();
-    final history = await widget.repository.listHistory(
-      limit: settlementHistoryPageSize,
-      offset: 0,
-      snapshotRevision: overview.snapshotRevision,
-    );
-    return (overview: overview, history: history);
-  }
+  Future<SettlementSnapshot> _loadData() => loadSettlementSnapshot(
+    widget.repository,
+    includeHistory: widget.showHistory,
+  );
 
   Future<void> _reload() async {
     final load = _loadData();
@@ -97,10 +84,11 @@ class _SettlementsScreenState extends State<SettlementsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: TripAppBar('Взаиморасчёты', subtitle: widget.tripName),
+    appBar:
+        widget.appBar ?? TripAppBar('Взаиморасчёты', subtitle: widget.tripName),
     body: SafeArea(
       top: false,
-      child: FutureBuilder<_SettlementData>(
+      child: FutureBuilder<SettlementSnapshot>(
         future: _settlements,
         builder: (context, snapshot) {
           final data = snapshot.data;
@@ -154,18 +142,20 @@ class _SettlementsScreenState extends State<SettlementsScreen> {
                           )
                         : null,
                   ),
-                  const SizedBox(height: 16),
-                  SettlementHistory(
-                    key: ObjectKey(data.overview),
-                    repository: widget.repository,
-                    firstPage: data.history,
-                    names: {
-                      for (final balance in data.overview.balances)
-                        balance.userId: balance.name,
-                    },
-                    enabled: loaded,
-                    onSnapshotChanged: _reload,
-                  ),
+                  if (data.history case final history?) ...[
+                    const SizedBox(height: 16),
+                    SettlementHistory(
+                      key: ObjectKey(data.overview),
+                      repository: widget.repository,
+                      firstPage: history,
+                      names: {
+                        for (final balance in data.overview.balances)
+                          balance.userId: balance.name,
+                      },
+                      enabled: loaded,
+                      onSnapshotChanged: _reload,
+                    ),
+                  ],
                 ],
               ],
             ),

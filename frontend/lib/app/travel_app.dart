@@ -6,10 +6,9 @@ import '../features/auth/presentation/auth_error_message.dart';
 import '../features/auth/presentation/auth_form_widgets.dart';
 import '../features/auth/presentation/registration_screen.dart';
 import '../features/auth/presentation/sign_in_screen.dart';
-import '../features/trips/data/http_trips_repository.dart';
-import '../features/trips/presentation/trips_screen.dart';
 import 'api_scope.dart';
 import 'app_theme.dart';
+import 'authorized_main.dart';
 
 class TravelApp extends StatelessWidget {
   const TravelApp({super.key, required this.session});
@@ -93,18 +92,6 @@ class _SessionGateState extends State<_SessionGate> {
         '${authErrorMessage(failure.cause)}';
   });
 
-  Widget _tripsHome(BuildContext context) {
-    final api = ApiScope.of(context);
-    final user = _session.user!;
-    return TripsScreen(
-      key: ValueKey(user.id),
-      repository: HttpTripsRepository(api.client, api.baseUri),
-      currentUserId: user.id,
-      onSignOut: _session.signOut,
-      knownUserNames: {user.id: user.name},
-    );
-  }
-
   @override
   Widget build(BuildContext context) => switch (_phase) {
     SessionPhase.signedOut when _registering => RegistrationScreen(
@@ -119,7 +106,11 @@ class _SessionGateState extends State<_SessionGate> {
       notice: _notice,
       onRegister: _openRegistration,
     ),
-    SessionPhase.signedIn => _tripsHome(context),
+    SessionPhase.signedIn => AuthorizedMain(
+      key: ValueKey(_session.user!.id),
+      user: _session.user!,
+      onSignOut: _session.signOut,
+    ),
     SessionPhase.unavailable => _SessionPage(
       message: authErrorMessage(_session.failure!),
       action: AuthButton(label: 'Повторить', onPressed: _session.retryProfile),
