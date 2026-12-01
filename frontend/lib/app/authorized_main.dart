@@ -13,6 +13,7 @@ import '../features/settlements/data/http_settlements_repository.dart';
 import '../features/settlements/presentation/settlement_history_screen.dart';
 import '../features/settlements/presentation/settlements_screen.dart';
 import '../features/trip_management/data/http_trip_management_repository.dart';
+import '../features/trip_members/presentation/trip_members_screen.dart';
 import '../features/trips/data/http_trips_repository.dart';
 import '../features/trips/domain/trip.dart';
 import '../features/trips/domain/trip_finance_drafts.dart';
@@ -68,11 +69,11 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
   TripFinanceDrafts _draftsFor(String tripId) =>
       _financeDrafts.putIfAbsent(tripId, TripFinanceDrafts.new);
 
-  void _openTrip(Trip trip) {
+  Future<void> _openTrip(Trip trip) async {
     final catalog = _catalog!;
     final api = ApiScope.of(context);
     catalog.select(trip);
-    Navigator.of(context).push<void>(
+    final result = await Navigator.of(context).push<TripMembersResult>(
       MaterialPageRoute(
         builder: (_) => TripDetailsScreen(
           repository: catalog.repository,
@@ -89,6 +90,9 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
         ),
       ),
     );
+    if (!mounted || result != TripMembersResult.left) return;
+    _financeDrafts.remove(trip.id);
+    await catalog.removeAndRefresh(trip.id);
   }
 
   Future<void> _openJoinByCode() {
