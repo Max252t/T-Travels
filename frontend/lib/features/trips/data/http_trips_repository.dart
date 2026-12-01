@@ -29,13 +29,13 @@ class HttpTripsRepository implements TripsRepository {
       queryParameters: {'limit': '$limit', 'offset': '$offset'},
     );
     final response = await _send(http.Request('GET', uri), 200);
-    return (_decode(response) as List<Object?>).map(_readTrip).toList();
+    return (_decode(response) as List<Object?>).map(Trip.fromJson).toList();
   }
 
   @override
   Future<Trip> getTrip(String tripId) async {
     final response = await _send(http.Request('GET', _tripsUri(tripId)), 200);
-    return _readTrip(_decode(response));
+    return Trip.fromJson(_decode(response));
   }
 
   @override
@@ -53,7 +53,7 @@ class HttpTripsRepository implements TripsRepository {
         'end_date': _encodeDate(details.endDate),
         'budget': details.budgetKopecks,
       });
-    return _readTrip(_decode(await _send(request, 201)));
+    return Trip.fromJson(_decode(await _send(request, 201)));
   }
 
   @override
@@ -106,23 +106,6 @@ class HttpTripsRepository implements TripsRepository {
 
   static Object? _decode(http.Response response) =>
       jsonDecode(utf8.decode(response.bodyBytes));
-
-  static Trip _readTrip(Object? value) {
-    final json = value as Map<String, dynamic>;
-    return Trip(
-      id: json['id'] as String,
-      details: (
-        name: json['name'] as String,
-        destination: json['destination'] as String,
-        startDate: DateTime.parse(json['start_date'] as String),
-        endDate: DateTime.parse(json['end_date'] as String),
-        budgetKopecks: json['budget'] as int,
-      ),
-      currency: json['currency'] as String,
-      role: json['role'] as String,
-      hasCover: (json['image_url'] as String?)?.isNotEmpty ?? false,
-    );
-  }
 
   static String _encodeDate(DateTime date) =>
       date.toIso8601String().split('T').first;

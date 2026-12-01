@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../features/auth/domain/auth_models.dart';
 import '../features/expenses/data/http_expenses_repository.dart';
 import '../features/expenses/presentation/expenses_screen.dart';
+import '../features/invitations/data/invitations_repository.dart';
+import '../features/invitations/presentation/join_by_code_screen.dart';
 import '../features/notifications/data/http_notifications_repository.dart';
 import '../features/notifications/presentation/notifications_screen.dart';
 import '../features/settlements/data/http_settlements_repository.dart';
@@ -37,6 +41,7 @@ class AuthorizedMain extends StatefulWidget {
 class _AuthorizedMainState extends State<AuthorizedMain> {
   final _financeDrafts = <String, TripFinanceDrafts>{};
   TripCatalog? _catalog;
+  late InvitationsRepository _invitations;
   late HttpNotificationsRepository _notifications;
   MainTab _tab = MainTab.home;
 
@@ -47,6 +52,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
     if (_catalog != null) return;
     _catalog = TripCatalog(HttpTripsRepository(api.client, api.baseUri))
       ..refresh();
+    _invitations = InvitationsRepository(api.client, api.baseUri);
     _notifications = HttpNotificationsRepository(api.client, api.baseUri);
   }
 
@@ -70,8 +76,27 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
           tripId: trip.id,
           currentUserId: widget.user.id,
           financeDrafts: _draftsFor(trip.id),
+          invitations: _invitations,
         ),
       ),
+    );
+  }
+
+  Future<void> _openJoinByCode() {
+    late final MaterialPageRoute<void> route;
+    route = MaterialPageRoute(
+      builder: (_) =>
+          JoinByCodeScreen(onJoin: (code) => _joinByCode(code, route)),
+    );
+    return Navigator.of(context).push(route);
+  }
+
+  Future<void> _joinByCode(String code, Route<void> route) async {
+    final trip = await _invitations.join(code);
+    if (!mounted) return;
+    final catalog = _catalog!;
+    unawaited(
+      route.isCurrent ? catalog.selectAndRefresh(trip) : catalog.refresh(),
     );
   }
 
@@ -106,6 +131,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
               onOpenNotifications: _openNotifications,
               onSignOut: widget.onSignOut,
               onOpenTrip: _openTrip,
+              onJoinByCode: _openJoinByCode,
               onOpenTrips: () => _openTab(MainTab.trips),
             ),
             MainTab.trips => TripsScreen(
@@ -115,6 +141,7 @@ class _AuthorizedMainState extends State<AuthorizedMain> {
               onSignOut: widget.onSignOut,
               onNotifications: _openNotifications,
               onOpenTrip: _openTrip,
+              onJoinByCode: _openJoinByCode,
             ),
             _ => _buildTripSection(catalog),
           },
